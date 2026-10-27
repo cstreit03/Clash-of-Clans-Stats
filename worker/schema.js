@@ -31,8 +31,10 @@ const STATEMENTS = [
     // version kept them in is dropped. Like the other DROPs here this runs on each isolate's first request
     // (a no-op once the table is gone), so the name `oauth_states` must never be used again.
     `DROP TABLE IF EXISTS oauth_states`,
-    // After Discord, before a player is linked (10 min, single use).
-    `CREATE TABLE IF NOT EXISTS link_tickets ( id_hash TEXT PRIMARY KEY, discord_id TEXT NOT NULL, discord_name TEXT, return_to TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
+    // Link tickets (after Discord, before a player is linked) live only in the sealed __Host-link cookie, so a
+    // Discord account that never links leaves no row behind; the table they were kept in is dropped. The name
+    // `link_tickets` must never be used again.
+    `DROP TABLE IF EXISTS link_tickets`,
     // Rate-limit counters: one row per (scope, key, window, sub); keys are HMAC-SHA256 hex. WITHOUT ROWID
     // and no secondary index, so an increment is a single row write.
     `CREATE TABLE IF NOT EXISTS auth_limits ( scope TEXT NOT NULL, key TEXT NOT NULL, win INTEGER NOT NULL, sub TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL, PRIMARY KEY (scope, key, win, sub) ) WITHOUT ROWID`,

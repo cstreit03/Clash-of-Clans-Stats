@@ -15,6 +15,11 @@
  *   challenge, so a replayed callback fails at Discord. The redirect URI comes
  *   from configuration (SITE_ORIGIN or DISCORD_REDIRECT_URI), never from the
  *   request. Discord's access token is used once to read the user id and dropped.
+ * - A Discord account that isn't linked yet gets a link ticket, which is only a
+ *   cookie: __Host-link (SameSite=Strict, 10 minutes) holds the Discord id and
+ *   username, the return route, the expiry and a nonce, sealed the same way
+ *   under its own key and associated data. Nothing about the account is written
+ *   to D1 until a player is linked; see link() for why a replay can't link twice.
  * - The in-game API token proves the player, once, when a Discord account is
  *   linked: through the official /players/{tag}/verifytoken endpoint, reached
  *   through the RoyaleAPI proxy (COC_API_BASE). Only players on the latest
@@ -85,8 +90,8 @@ const LIMITS = {
     'signin-ip': 20,        // finished Discord sign-ins (code exchanges) per IP bucket
     'signin-discord': 10    // finished Discord sign-ins per Discord account
 };
-/** A link ticket is deleted after this many failed player checks. */
-const MAX_LINK_FAILS = 5;
+/** After this many player checks per Discord account and window, a failed one also clears the link cookie. */
+const MAX_LINK_FAILS = LIMITS['verify-discord'];
 /** Discord answers with one of these (instead of showing its consent screen) when prompt=none can't be honoured. */
 const PROMPT_ERRORS = new Set(['consent_required', 'interaction_required', 'login_required']);
 
@@ -96,7 +101,7 @@ const PRIVILEGED = new Set(['leader', 'coLeader']);
 const TAG_RE = /^#[0289PYLQGRJCUV]{3,14}$/;
 const API_TOKEN_RE = /^[A-Za-z0-9]{4,64}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;            // our random tokens (32 bytes, base64url)
-const SEALED_RE = /^[A-Za-z0-9_-]{40,1024}$/;       // the sealed __Host-oauth cookie
+const SEALED_RE = /^[A-Za-z0-9_-]{40,1024}$/;       // the sealed __Host-oauth and __Host-link cookies
 const SNOWFLAKE_RE = /^\d{17,20}$/;
 const CODE_RE = /^[A-Za-z0-9._~-]{1,256}$/;
 /** Where to go after signing in: a hash route of this site, nothing else. */
@@ -146,7 +151,10 @@ function b64urlDecode(s) {
  * so no extra secret has to be configured. Cached per isolate.
  */
 const OAUTH_KEY_INFO = 'coc-stats/oauth-cookie/aes-gcm/v1';
+const LINK_KEY_INFO = 'coc-stats/link-cookie/aes-gcm/v1';
 const LIMIT_KEY_INFO = 'coc-stats/rate-limit-keys/hmac/v1';
+/** Labels of the AES-GCM keys (sealed cookies); every other label is an HMAC key. */
+const SEAL_KEY_INFOS = new Set([OAUTH_KEY_INFO, LINK_KEY_INFO]);
 const derivedKeys = new Map();
 function deriveKey(secret, info) {
     const id = `${info}\n${secret}`;
@@ -156,7 +164,7 @@ function deriveKey(secret, info) {
         key = (async () => {
             const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
             const params = { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('coc-stats'), info: enc.encode(info) };
-            return info === OAUTH_KEY_INFO
+            return SEAL_KEY_INFOS.has(info)
                 ? crypto.subtle.deriveKey(params, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
                 : crypto.subtle.deriveKey(params, base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
         })();
@@ -583,34 +591,50 @@ function redirect(location, cookies = []) {
 }
 
 /**
- * The pending sign-in, sealed into the __Host-oauth cookie: AES-GCM (random
- * 96-bit IV, the cookie name as associated data) under a key derived from
- * DISCORD_CLIENT_SECRET. Fields: s = state, v = PKCE verifier, r = return
- * route, e = expiry (epoch ms), p = the prompt Discord was asked for.
+ * Sealed cookies: JSON encrypted with AES-256-GCM (random 96-bit IV) under a
+ * key derived (HKDF) from DISCORD_CLIENT_SECRET, a separate key (HKDF label)
+ * per cookie and the cookie name as associated data, so the browser can neither
+ * read nor change the contents and one sealed cookie can't be passed off as the
+ * other. Resetting the client secret makes every sealed cookie unreadable:
+ * sign-ins and links in progress simply have to start again.
  */
-async function sealPending(cfg, pending) {
+const SEALED_KEYS = { [OAUTH_COOKIE]: OAUTH_KEY_INFO, [LINK_COOKIE]: LINK_KEY_INFO };
+
+async function seal(cfg, name, payload) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const key = await deriveKey(cfg.secret, OAUTH_KEY_INFO);
-    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(OAUTH_COOKIE) }, key, enc.encode(JSON.stringify(pending))));
+    const key = await deriveKey(cfg.secret, SEALED_KEYS[name]);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(name) }, key, enc.encode(JSON.stringify(payload))));
     const out = new Uint8Array(iv.length + ct.length);
     out.set(iv);
     out.set(ct, iv.length);
     return b64url(out);
 }
 
-/** This browser's pending sign-in, if its cookie unseals, is well-formed and unexpired; else null. */
-async function openPending(cfg, req, now) {
-    const raw = parseCookies(req.headers.get('Cookie'))[OAUTH_COOKIE];
+/** The payload of this browser's sealed cookie `name` (an object), or null if it is missing or doesn't unseal. */
+async function unseal(cfg, req, name) {
+    const raw = parseCookies(req.headers.get('Cookie'))[name];
     if (!raw || !SEALED_RE.test(raw)) return null;
-    let p;
     try {
         const bytes = b64urlDecode(raw);
         if (bytes.length < 12 + 16 + 2) return null;
-        const key = await deriveKey(cfg.secret, OAUTH_KEY_INFO);
-        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: enc.encode(OAUTH_COOKIE) }, key, bytes.subarray(12));
-        p = JSON.parse(new TextDecoder().decode(pt));
+        const key = await deriveKey(cfg.secret, SEALED_KEYS[name]);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: enc.encode(name) }, key, bytes.subarray(12));
+        const p = JSON.parse(new TextDecoder().decode(pt));
+        return p && typeof p === 'object' && !Array.isArray(p) ? p : null;
     } catch { return null; }
-    if (!p || typeof p !== 'object' || !TOKEN_RE.test(p.s) || !TOKEN_RE.test(p.v)) return null;
+}
+
+/**
+ * The pending sign-in, sealed into the __Host-oauth cookie. Fields: s = state,
+ * v = PKCE verifier, r = return route, e = expiry (epoch ms), p = the prompt
+ * Discord was asked for.
+ */
+const sealPending = (cfg, pending) => seal(cfg, OAUTH_COOKIE, pending);
+
+/** This browser's pending sign-in, if its cookie unseals, is well-formed and unexpired; else null. */
+async function openPending(cfg, req, now) {
+    const p = await unseal(cfg, req, OAUTH_COOKIE);
+    if (!p || !TOKEN_RE.test(p.s) || !TOKEN_RE.test(p.v)) return null;
     if (!Number.isFinite(p.e) || p.e <= now || p.e > now + STATE_TTL) return null;
     return { state: p.s, verifier: p.v, returnTo: safeReturn(p.r), prompt: p.p === 'none' ? 'none' : '' };
 }
@@ -679,7 +703,8 @@ async function discordStart(req, env, now) {
  * sign-in), the sign-in counters reserved, and the code exchanged with the
  * sealed PKCE verifier. A linked Discord account gets a session (replacing the
  * one this browser sent) and goes back to where it started; an unlinked one
- * gets a link ticket (10 min) and goes to the account page to link a player.
+ * gets a sealed link-ticket cookie (10 min, no D1 row) and goes to the account
+ * page to link a player.
  * If Discord couldn't skip its consent screen (prompt=none), the sign-in
  * restarts once, showing the consent screen.
  */
@@ -716,7 +741,7 @@ async function discordCallback(req, env, now) {
         console.error('discord sign-in failed', e instanceof DiscordError ? e.message : e?.name);
         return outcomePage(e?.timeout ? 504 : 502, 'discord', [clear]);
     }
-    // ... and per Discord account (each one writes a session or a link ticket).
+    // ... and per Discord account (each one writes a session or seals a link cookie).
     if (!(await reserve(db, 'signin-discord', await limitKey(env, 'discord', who.id), now))) return outcomePage(429, 'busy', [clear]);
     const returnTo = pending.returnTo;
 
@@ -732,15 +757,12 @@ async function discordCallback(req, env, now) {
     }
 
     // Not linked yet: whoever was signed in in this browser is signed out, and
-    // this Discord account gets one pending link ticket.
-    const ticket = randomToken(32);
-    const stmts = [];
+    // this browser gets a link ticket. The ticket is the sealed __Host-link
+    // cookie itself (see openLinkTicket), so nothing about this Discord account
+    // is written to D1 (only the counters above, keyed by HMAC).
     const oldSession = cookieValue(req, SESSION_COOKIE);
-    if (oldSession) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(oldSession)));
-    stmts.push(db.prepare('DELETE FROM link_tickets WHERE discord_id = ?').bind(who.id));
-    stmts.push(db.prepare('INSERT INTO link_tickets (id_hash, discord_id, discord_name, return_to, created, expires) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(await sha256Hex(ticket), who.id, who.username, returnTo, now, now + LINK_TTL));
-    await db.batch(stmts);
+    if (oldSession) await db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(oldSession)).run();
+    const ticket = await seal(cfg, LINK_COOKIE, { d: who.id, u: who.username, r: returnTo, e: now + LINK_TTL, n: randomToken(16) });
     const cookies = [clear, linkCookie(ticket)];
     if (oldSession) cookies.push(clearSessionCookie());
     return redirect('/#/account', cookies);
@@ -748,30 +770,41 @@ async function discordCallback(req, env, now) {
 
 // ---------- Linking a player ----------
 
-/** The pending link ticket of this browser, if valid and unexpired (a read; doesn't use it up). */
-async function findLinkTicket(req, db, now) {
-    const token = cookieValue(req, LINK_COOKIE);
-    if (!token) return null;
-    return db.prepare('SELECT id_hash, discord_id, discord_name, return_to, expires FROM link_tickets WHERE id_hash = ? AND expires > ?')
-        .bind(await sha256Hex(token), now).first();
+/**
+ * The link ticket of this browser: { discord_id, discord_name, return_to, expires }
+ * from the sealed __Host-link cookie, if it unseals and is well-formed and
+ * unexpired; else null. Fields: d = Discord id, u = Discord username, r = return
+ * route, e = expiry (epoch ms, also the cookie's Max-Age), n = random nonce.
+ *
+ * Stateless: no D1 row backs the ticket, so an unlinked Discord account that
+ * never links leaves nothing behind except the HMAC-keyed counters. Only the
+ * Worker can make one (only after Discord proved the account), and it can't be
+ * edited or swapped with the __Host-oauth cookie (sealed, see seal()).
+ */
+async function openLinkTicket(cfg, req, now) {
+    if (!cfg) return null;
+    const p = await unseal(cfg, req, LINK_COOKIE);
+    if (!p || typeof p.d !== 'string' || !SNOWFLAKE_RE.test(p.d) || typeof p.u !== 'string' || p.u.length > 40) return null;
+    if (typeof p.n !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(p.n)) return null;
+    if (!Number.isFinite(p.e) || p.e <= now || p.e > now + LINK_TTL) return null;
+    return { discord_id: p.d, discord_name: p.u, return_to: safeReturn(p.r), expires: p.e };
 }
 
 const badTicket = () => new HttpError(401, 'Your Discord sign-in expired. Sign in with Discord again.', { code: 'link' });
 
 /**
- * Counts a failed player check against this link ticket; the MAX_LINK_FAILS-th
- * failure deletes the ticket (the user signs in with Discord again). Returns the
- * error to throw. The counter is filed under the window of the ticket's expiry,
- * so the hourly cleanup can't reset it while the ticket is still valid.
+ * A failed player check. Failures are limited per Discord account with the
+ * 'verify-discord' counter (HMAC of the Discord id), which every check reserves
+ * BEFORE any upstream call: at most LIMITS['verify-discord'] checks per
+ * 15-minute window, whichever link cookie they come with (a new sign-in doesn't
+ * reset it). The check that uses up the window's budget also clears the link
+ * cookie, so the user starts over with Discord (and then waits out the window).
+ * No extra write: the counter was already reserved for this check.
  */
-async function linkFailed(env, ticket, error) {
-    const db = env.DB;
-    const row = await db.prepare(`INSERT INTO auth_limits (scope, key, sub, win, n) VALUES ('link-fail', ?1, '', ?2, 1)
-        ON CONFLICT (scope, key, win, sub) DO UPDATE SET n = n + 1 RETURNING n`)
-        .bind(await limitKey(env, 'ticket', ticket.id_hash), windowOf(ticket.expires)).first();
-    if ((row?.n ?? 0) < MAX_LINK_FAILS) return error;
-    await db.prepare('DELETE FROM link_tickets WHERE id_hash = ?').bind(ticket.id_hash).run();
-    return new HttpError(401, 'Too many failed tries. Sign in with Discord again to start over.', { code: 'link' });
+async function linkFailed(db, discordKey, now, error) {
+    if (await peek(db, 'verify-discord', discordKey, now) < MAX_LINK_FAILS) return error;
+    return Object.assign(new HttpError(401, 'Too many failed tries. Sign in with Discord again to start over.', { code: 'link' }),
+        { cookies: [clearLinkCookie()] });
 }
 
 /** Is `tag` on the latest roster snapshot? (A local read; no upstream call.) */
@@ -788,10 +821,29 @@ async function onLatestRoster(db, tag) {
  * The in-game token is checked like this: format, a pending ticket, the latest
  * roster (local), then the rate limits are reserved (per IP bucket and
  * site-wide), a LIVE lookup confirms the player is in the clan (before the
- * one-time token is spent), and finally Clash of Clans' verifytoken. The ticket
- * is used up only after that succeeds, so a typo doesn't cost a new Discord
- * sign-in. A player linked to another Discord account is moved here, and that
+ * one-time token is spent), and finally Clash of Clans' verifytoken. A wrong
+ * token leaves the ticket usable, so a typo doesn't cost a new Discord sign-in.
+ * A player linked to another Discord account is moved here, and that
  * account's sessions end.
+ *
+ * Single use without a D1 row. A successful link clears the cookie, but a copy
+ * of it (another tab, or one captured somehow) stays decryptable until it
+ * expires, so a replay must not be able to change anything:
+ * - The ticket's Discord account is looked up first: if it is linked already
+ *   (which is the case after the first success), the request ends with 409
+ *   "already linked" and the cookie is cleared, before any counter, upstream
+ *   call or write. Linking a Discord account is therefore done at most once
+ *   per link; a replay can't create a second link or move this one.
+ * - Moving a player (or creating any link) always needs a FRESH in-game token
+ *   that verifytoken accepts right now; tokens are one-time and never stored,
+ *   so nothing in a replayed cookie can stand in for one.
+ * - Two concurrent requests with the same ticket: the insert below is guarded
+ *   by UNIQUE(discord_id) and by the player's primary key (the old link of the
+ *   player is only removed if it belongs to ANOTHER Discord account), so at most
+ *   one of them links and the other gets 409 without changing anything.
+ * The only way a ticket can link again is after the user unlinked within the
+ * cookie's 10 minutes, and then only to the same Discord account that Discord
+ * just proved, with a fresh in-game token: the same as signing in again.
  */
 async function link(req, env, now) {
     const db = env.DB;
@@ -801,10 +853,13 @@ async function link(req, env, now) {
     const token = typeof body.token === 'string' ? body.token.trim() : '';
     if (!API_TOKEN_RE.test(token)) throw new HttpError(400, 'That isn\'t a valid API token. Copy it from the game\'s settings.', { field: 'token' });
 
-    const ticket = await findLinkTicket(req, db, now);
-    if (!ticket) throw badTicket();
+    const ticket = await openLinkTicket(discordConfig(env), req, now);
+    if (!ticket) throw Object.assign(badTicket(), { cookies: [clearLinkCookie()] });
     const already = await db.prepare('SELECT tag FROM discord_links WHERE discord_id = ?').bind(ticket.discord_id).first();
-    if (already) throw new HttpError(409, `This Discord account is already linked to ${already.tag}. Sign in again to use it, or unlink it first.`, { code: 'linked' });
+    if (already) {
+        throw new HttpError(409, `This Discord account is already linked to ${already.tag}. Sign in again to use it, or unlink it first.`,
+            { code: 'linked', cookies: [clearLinkCookie()] });
+    }
 
     // Cheap local check first: only players on the clan's latest roster can link.
     if (!(await onLatestRoster(db, tag))) {
@@ -827,7 +882,7 @@ async function link(req, env, now) {
     // doesn't use up the player's one-time in-game token).
     const cur = await currentRole(env, tag, { now, fresh: true, linking: true });
     if (cur.unconfirmed) throw roleUnavailable();
-    if (!cur.role) throw await linkFailed(env, ticket, new HttpError(403, 'That player isn\'t in the clan. Only clan members can link a player.', { field: 'tag' }));
+    if (!cur.role) throw await linkFailed(db, discordKey, now, new HttpError(403, 'That player isn\'t in the clan. Only clan members can link a player.', { field: 'tag' }));
 
     let status;
     try {
@@ -837,29 +892,29 @@ async function link(req, env, now) {
         if (e.timeout) throw new HttpError(503, 'Clash of Clans didn\'t answer in time. Try again in a minute.');
         throw new HttpError(502, 'Couldn\'t reach Clash of Clans. Try again in a minute.');
     }
-    if (status === 'notFound') throw await linkFailed(env, ticket, new HttpError(400, 'No player has that tag.', { field: 'tag' }));
+    if (status === 'notFound') throw await linkFailed(db, discordKey, now, new HttpError(400, 'No player has that tag.', { field: 'tag' }));
     if (status !== 'ok') {
-        throw await linkFailed(env, ticket, new HttpError(400, 'That API token doesn\'t match this player. It changes after each use, so copy a fresh one.', { field: 'token' }));
+        throw await linkFailed(db, discordKey, now, new HttpError(400, 'That API token doesn\'t match this player. It changes after each use, so copy a fresh one.', { field: 'token' }));
     }
 
-    // Ownership proven. Use up the ticket (another tab may have got there first).
-    const consumed = await db.prepare('DELETE FROM link_tickets WHERE id_hash = ? AND expires > ?').bind(ticket.id_hash, now).run();
-    if ((consumed?.meta?.changes ?? 0) !== 1) throw badTicket();
-
+    // Ownership proven. The ticket has no row to use up: the link itself makes
+    // it unusable (see above).
     const previous = await db.prepare('SELECT discord_id FROM discord_links WHERE tag = ?').bind(tag).first();
     const linkId = randomToken(16);
     try {
         // One transaction: the old link of this player (and its sessions) goes, the new one is added.
-        // UNIQUE(discord_id) rolls it all back if this Discord account got linked meanwhile.
+        // Only a link to ANOTHER Discord account is removed, so if this Discord account got linked
+        // meanwhile (another tab, a replayed cookie) UNIQUE(discord_id) or the tag's primary key
+        // rolls it all back and the existing link stays as it is.
         await db.batch([
-            db.prepare('DELETE FROM auth_sessions WHERE link_id IN (SELECT link_id FROM discord_links WHERE tag = ?)').bind(tag),
-            db.prepare('DELETE FROM discord_links WHERE tag = ?').bind(tag),
+            db.prepare('DELETE FROM auth_sessions WHERE link_id IN (SELECT link_id FROM discord_links WHERE tag = ? AND discord_id <> ?)').bind(tag, ticket.discord_id),
+            db.prepare('DELETE FROM discord_links WHERE tag = ? AND discord_id <> ?').bind(tag, ticket.discord_id),
             db.prepare(`INSERT INTO discord_links (tag, discord_id, discord_name, name, link_id, created, updated)
                 VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(tag, ticket.discord_id, ticket.discord_name, cur.name, linkId, now, now)
         ]);
     } catch (e) {
         if (/UNIQUE|constraint/i.test(String(e?.message))) {
-            throw new HttpError(409, 'This Discord account was just linked to another player. Sign in again.', { code: 'linked' });
+            throw new HttpError(409, 'This Discord account was just linked to a player. Sign in again.', { code: 'linked', cookies: [clearLinkCookie()] });
         }
         throw e;
     }
@@ -885,21 +940,19 @@ async function me(req, env, now) {
     const body = { user: s?.user ?? null, signIn: !!discordConfig(env) };
     if (s) body.discordUsername = s.row.discord_name || null;
     else {
-        const t = await findLinkTicket(req, env.DB, now);
-        if (t) body.link = { discordUsername: t.discord_name || null, expiresIn: Math.max(0, Math.floor((t.expires - now) / 1000)) };
+        // A pending link step, from the sealed cookie (a ticket whose Discord account got linked meanwhile is used up).
+        const t = await openLinkTicket(discordConfig(env), req, now);
+        if (t && !(await env.DB.prepare('SELECT 1 AS x FROM discord_links WHERE discord_id = ?').bind(t.discord_id).first())) {
+            body.link = { discordUsername: t.discord_name || null, expiresIn: Math.max(0, Math.floor((t.expires - now) / 1000)) };
+        }
     }
     return { status: 200, body };
 }
 
-/** POST /api/auth/logout -> ends this session (and a pending link) in this browser. */
+/** POST /api/auth/logout -> ends this session and clears a pending link (it is only the cookie) in this browser. */
 async function logout(req, env) {
-    const db = env.DB;
-    const stmts = [];
     const s = cookieValue(req, SESSION_COOKIE);
-    if (s) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(s)));
-    const t = cookieValue(req, LINK_COOKIE);
-    if (t) stmts.push(db.prepare('DELETE FROM link_tickets WHERE id_hash = ?').bind(await sha256Hex(t)));
-    if (stmts.length) await db.batch(stmts);
+    if (s) await env.DB.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(s)).run();
     return { status: 200, body: { ok: true }, cookies: [clearSessionCookie(), clearLinkCookie()] };
 }
 
@@ -936,7 +989,9 @@ export function errorResponse(e) {
     const body = status === 500 ? { error: 'Something went wrong.' } : { error: e.message };
     if (e?.field) body.field = e.field;
     if (e?.code) body.code = e.code;
-    const headers = authHeaders(e?.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {});
+    const headers = new Headers(authHeaders(e?.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {}));
+    // Cookies an auth error clears (e.g. a used-up link cookie). Only our own HttpErrors carry them.
+    if (e instanceof HttpError && Array.isArray(e.cookies)) for (const c of e.cookies) headers.append('Set-Cookie', c);
     if (status === 500) console.error('auth error', e?.name, e?.message);
     return new Response(JSON.stringify(body), { status, headers });
 }
@@ -987,7 +1042,6 @@ export async function cleanupAuth(db, now = Date.now()) {
         db.prepare('DELETE FROM auth_sessions WHERE expires <= ?').bind(now),
         // Sessions of links that were removed or moved.
         db.prepare('DELETE FROM auth_sessions WHERE NOT EXISTS (SELECT 1 FROM discord_links l WHERE l.link_id = auth_sessions.link_id)'),
-        db.prepare('DELETE FROM link_tickets WHERE expires <= ?').bind(now),
         db.prepare('DELETE FROM auth_limits WHERE win < ?').bind(windowOf(now)),
         // Roles are only trusted for ROLE_TTL, so older entries go (at most about an hour after the lookup).
         db.prepare('DELETE FROM role_cache WHERE checked <= ?').bind(now - ROLE_TTL)
