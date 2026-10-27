@@ -3,7 +3,7 @@
  */
 import { store, members, fetchMembersOn } from '../store.js';
 import { esc, num, thImg, roleNames, roleWeight, fmtDate, debounce, icons, leagueName } from '../util.js';
-import { seg, bindToggle, select, bindSelect, noDataMessage, mountList } from '../ui.js';
+import { seg, bindToggle, select, bindSelect, noDataMessage } from '../ui.js';
 
 const state = { role: 'all', sort: 'league', q: '', date: null, list: null };
 
@@ -63,7 +63,7 @@ export function render(root) {
             <div id="memberGrid"></div>
         </div>`;
 
-    const grid = mountList(root.querySelector('#memberGrid'), { className: 'member-grid', step: 12, noun: 'members', emptyHtml: '<p class="empty">No members match.</p>' });
+    const grid = root.querySelector('#memberGrid');
     const draw = () => {
         const q = state.q.trim().toLowerCase();
         const all = roster();
@@ -71,7 +71,7 @@ export function render(root) {
             .filter(m => state.role === 'all' || m.role === state.role)
             .filter(m => !q || m.name.toLowerCase().includes(q) || m.tag.toLowerCase().includes(q))
             .sort(sorters[state.sort]);
-        grid.setItems(list.map(card));
+        grid.innerHTML = list.length ? `<div class="member-grid">${list.map(card).join('')}</div>` : '<p class="empty">No members match.</p>';
         root.querySelector('#memberCount').textContent = `${list.length === all.length ? `${all.length} members` : `${list.length} of ${all.length} members`}${state.date !== latest ? ` on ${fmtDate(state.date)}` : ''}`;
     };
 

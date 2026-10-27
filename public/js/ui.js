@@ -156,37 +156,6 @@ export function exportButtons() {
 }
 
 /**
- * "Showing 10 of 49 · Show more · Show all" controls under a capped list.
- * Long lists start short so pages don't scroll forever; exports always include everything.
- */
-function capFooter(shown, total, noun, step) {
-    if (total <= step) return '';
-    const parts = [`<span class="note" role="status">Showing ${Math.min(shown, total)} of ${total} ${noun}</span>`];
-    if (shown < total) {
-        if (total - shown > step) parts.push(`<button type="button" class="btn" data-cap="more">Show ${step} more</button>`);
-        parts.push(`<button type="button" class="btn" data-cap="all">Show all</button>`);
-    } else {
-        parts.push(`<button type="button" class="btn" data-cap="less">Show fewer</button>`);
-    }
-    return `<div class="cap-footer no-print">${parts.join('')}</div>`;
-}
-
-function onCap(container, getState, redraw) {
-    container.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-cap]');
-        if (!btn || !container.contains(btn)) return;
-        const st = getState();
-        const action = btn.dataset.cap;
-        if (action === 'more') st.shown += st.step;
-        else if (action === 'all') st.shown = Infinity;
-        else { st.shown = st.step; container.scrollIntoView({ block: 'nearest' }); }
-        redraw();
-        // Keep keyboard focus on the footer after re-rendering.
-        container.querySelector('.cap-footer button')?.focus({ preventScroll: true });
-    });
-}
-
-/**
  * Pagination bar: "1–10 of 139 wars · ‹ 1 2 3 … 14 ›".
  */
 /**
@@ -261,23 +230,6 @@ export function mountPagedList(container, { className = '', pageSize = 10, noun 
     onPage(container, () => st, draw);
     return {
         setItems(items) { st.items = items; st.page = 1; st.minHeight = 0; draw(); }
-    };
-}
-
-/**
- * A capped list of pre-rendered items (cards, rows).
- * Returns { setItems(htmlItems) }; filters should call setItems, which resets the cap.
- */
-export function mountList(container, { className = '', step = 10, noun = 'items', emptyHtml = '<p class="empty">Nothing to show.</p>' } = {}) {
-    const st = { items: [], shown: step, step };
-    const draw = () => {
-        container.innerHTML = st.items.length
-            ? `<div class="${className}">${st.items.slice(0, st.shown).join('')}</div>${capFooter(st.shown, st.items.length, noun, step)}`
-            : emptyHtml;
-    };
-    onCap(container, () => st, draw);
-    return {
-        setItems(items) { st.items = items; st.shown = step; draw(); }
     };
 }
 
