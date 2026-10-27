@@ -66,7 +66,8 @@ export function mountPlanCard(root, war) {
     let draft = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
     // The editor works on "who has which base" and turns it back into a plan on every change.
     let owners = baseOwners(war, draft);
-    let dirty = false, open = false, picking = null;
+    let dirty = false, open = false, adding = null;
+    let shiftFrom = null, shiftBy = null;   // the shift controls' values while editing
 
     const setStatus = (text, tone = '') => {
         const el = $('[data-plan-status]');
@@ -82,52 +83,63 @@ export function mountPlanCard(root, war) {
     const reset = (plan) => { draft = plan; owners = baseOwners(war, draft); };
 
     const baseText = (e) => `#${e.mapPosition} ${esc(e.name)} <span class="muted">· TH${e.townhallLevel}</span>`;
+    const optionText = (e) => `#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel}`;
     const chip = (e) => `<span class="tp-chip">${baseText(e)}</span>`;
 
-    /** The list of enemy bases under a member's row: pick one or two; bases someone else has are disabled. */
-    const pickerPanel = (m, mine) => {
-        const full = mine.length >= MAX_TARGETS;
-        const options = theirs.map(e => {
-            const owner = owners.get(e.tag);
-            const checked = owner === m.tag;
-            const other = owner && !checked ? member.get(owner) : null;
-            const disabled = !!other || (full && !checked);
-            const note = other ? `Taken by #${other.mapPosition} ${esc(other.name)}` : e.mapPosition === m.mapPosition ? 'Mirror base' : owner ? '' : 'Free';
-            return `<label class="tp-option${disabled ? ' disabled' : ''}${checked ? ' on' : ''}">
-                <input type="checkbox" class="check-input" data-pick="${esc(e.tag)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
-                <span class="tp-text"><span class="tp-label">${baseText(e)}</span>${note ? `<span class="tp-note">${note}</span>` : ''}</span>
-            </label>`;
-        }).join('');
-        return `<fieldset class="tp-panel" id="tp-${esc(m.tag.slice(1))}">
-                <legend class="tp-legend">Targets for #${m.mapPosition} ${esc(m.name)} <span class="muted">· up to ${MAX_TARGETS} (${mine.length} picked)</span></legend>
-                <div class="tp-options">${options}</div>
-                <button type="button" class="btn" data-plan-act="done">Done</button>
-            </fieldset>`;
+    /** A dropdown for one of a member's targets: their current base plus every base nobody has. */
+    const slotSelect = (m, current, slot, free) => {
+        const choices = [...(current ? [current] : []), ...free].sort((a, b) => a.mapPosition - b.mapPosition);
+        return `<select class="select tp-select" data-slot="${slot}" data-member="${esc(m.tag)}" data-current="${esc(current?.tag || '')}"
+                aria-label="${slot === 0 ? 'Target' : 'Second target'} for #${m.mapPosition} ${esc(m.name)}">
+            <option value="">${slot === 0 ? 'No target' : 'No second target'}</option>
+            ${choices.map(e => `<option value="${esc(e.tag)}" ${e.tag === current?.tag ? 'selected' : ''}>${optionText(e)}</option>`).join('')}
+        </select>`;
+    };
+
+    /** Shift controls: defaults to just below the first opted-out member, moving up 1. */
+    const shiftControls = () => {
+        const outPos = ours.filter(m => draft.optedOut.includes(m.tag)).map(m => m.mapPosition);
+        const from = shiftFrom ?? (outPos.length ? Math.min(...outPos) + 1 : 2);
+        const by = shiftBy ?? 1;
+        const start = Math.max(1, from - by);
+        return `<div class="plan-shift">
+            <label class="field"><span>Shift members from</span>
+                <select class="select" data-shift="from">${ours.filter(m => m.mapPosition > 1).map(m => `<option value="${m.mapPosition}" ${m.mapPosition === from ? 'selected' : ''}>#${m.mapPosition} ${esc(m.name)}</option>`).join('')}</select></label>
+            <label class="field"><span>up by</span>
+                <input class="input input-num" type="number" min="1" max="${war.teamSize - 1}" step="1" data-shift="by" value="${by}"></label>
+            <button type="button" class="btn" data-plan-act="shift">Shift</button>
+            <p class="note">#${from} takes #${start}, and each member below takes the next base in order, skipping opted-out members and bases already taken above #${from}.</p>
+        </div>`;
     };
 
     const targetsTable = (editing) => {
         const targets = targetsByAttacker(owners);
         const out = new Set(draft.optedOut);
+        const free = theirs.filter(e => !owners.get(e.tag));
         const rows = ours.map(m => {
             const mine = (targets.get(m.tag) || []).map(t => enemy.get(t)).sort((a, b) => a.mapPosition - b.mapPosition);
             const isOut = out.has(m.tag);
             const optCell = editing
                 ? `<label class="plan-opt"><input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''}><span class="plan-opt-text">Opted out</span><span class="sr-only"> (${esc(m.name)})</span></label>`
                 : isOut ? '<span class="badge warn">Opted out</span>' : '';
-            const chips = isOut ? '<span class="muted">Sitting out</span>'
-                : mine.length ? mine.map(chip).join('') : '<span class="down">No target</span>';
-            const pick = editing && !isOut
-                ? `<button type="button" class="btn btn-sm" data-plan-act="pick" data-member="${esc(m.tag)}" aria-expanded="${picking === m.tag}" aria-controls="tp-${esc(m.tag.slice(1))}">${picking === m.tag ? 'Close' : mine.length ? 'Change' : 'Choose'}</button>`
-                : '';
-            return `<li class="plan-row${isOut ? ' out' : ''}${picking === m.tag ? ' open' : ''}">
+            let cell;
+            if (isOut) cell = '<span class="muted">Sitting out</span>';
+            else if (!editing) cell = mine.length ? `<span class="tp-chips">${mine.map(chip).join('')}</span>` : '<span class="down">No target</span>';
+            else {
+                const second = mine.length > 1 || adding === m.tag;
+                cell = `<span class="tp-slots">
+                    ${slotSelect(m, mine[0], 0, free)}
+                    ${second ? slotSelect(m, mine[1], 1, free)
+                        : mine.length && free.length ? `<button type="button" class="btn btn-sm" data-plan-act="add" data-member="${esc(m.tag)}" aria-label="Add a second target for #${m.mapPosition} ${esc(m.name)}">+ 2nd</button>` : ''}
+                </span>`;
+            }
+            return `<li class="plan-row${isOut ? ' out' : ''}">
                 <span class="plan-pos">${m.mapPosition}</span>
                 <span class="plan-member">${esc(m.name)} <span class="muted">· TH${m.townhallLevel}</span></span>
                 <span class="plan-optcell">${optCell}</span>
-                <span class="plan-targets"><span class="tp-chips">${chips}</span>${pick}</span>
-                ${picking === m.tag && !isOut ? pickerPanel(m, mine) : ''}
+                <span class="plan-targets">${cell}</span>
             </li>`;
         }).join('');
-        const free = theirs.filter(e => !owners.get(e.tag));
         return `<div class="plan-list">
                 <div class="plan-head" aria-hidden="true"><span>Pos</span><span>Our member</span><span>Opted out</span><span>Targets</span></div>
                 <ol class="plan-rows" aria-label="Our line-up and each member's targets">${rows}</ol>
@@ -149,11 +161,11 @@ export function mountPlanCard(root, war) {
                                 <input class="input input-num" type="number" min="0" max="24" step="0.5" data-rule="openHoursLeft" value="${esc(draft.rules.openHoursLeft)}"></label>
                             <label class="check"><input type="checkbox" class="check-input" data-rule="cleanupSecondAttackOnly" ${draft.rules.cleanupSecondAttackOnly ? 'checked' : ''}>Clean-up with second attacks only</label>
                         </div>
-                        <p class="note">Everyone starts on their mirror base. Tick who is opted out (their bases are freed), then give the free bases to someone with “Choose”, or use “Shift targets” to move everyone below an opted-out member up one. Each member can have up to ${MAX_TARGETS} targets, and each enemy base one attacker.</p>` : ''}
+                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. Shift the members below up to fill the gap, then give any free base to someone as a second target with “+ 2nd”. Target dropdowns only list bases nobody has yet.</p>
+                        ${shiftControls()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
                             <button type="button" class="btn btn-primary" data-plan-act="save">Save plan</button>
-                            ${draft.optedOut.length ? '<button type="button" class="btn" data-plan-act="shift">Shift targets</button>' : ''}
                             <button type="button" class="btn" data-plan-act="mirror">Reset to mirror</button>
                             ${dirty ? '<button type="button" class="btn" data-plan-act="undo">Undo changes</button>' : ''}
                             <button type="button" class="btn" data-plan-act="defaults">Use these rules by default</button>
@@ -176,15 +188,27 @@ export function mountPlanCard(root, war) {
             // Opting out frees the member's bases; opting back in returns their mirror base if it's free.
             if (t.checked) {
                 for (const [b, a] of owners) if (a === tag) owners.set(b, null);
-                if (picking === tag) picking = null;
+                if (adding === tag) adding = null;
             } else {
                 const mirror = theirs.find(x => x.mapPosition === member.get(tag)?.mapPosition);
                 if (mirror && !owners.get(mirror.tag)) owners.set(mirror.tag, tag);
             }
             commit(`[data-opt="${tag}"]`);
-        } else if (t.dataset.pick) {
-            owners.set(t.dataset.pick, t.checked ? picking : null);
-            commit(`[data-pick="${t.dataset.pick}"]`);
+        } else if (t.dataset.slot) {
+            // Swap this slot's base for the chosen free one (or none).
+            const tag = t.dataset.member;
+            if (t.dataset.current) owners.set(t.dataset.current, null);
+            if (t.value) owners.set(t.value, tag);
+            if (adding === tag) adding = null;
+            commit(`[data-member="${tag}"][data-slot="${t.dataset.slot}"]`);
+        } else if (t.dataset.shift === 'from') {
+            shiftFrom = Number(t.value);
+            draw('[data-shift="from"]');
+        } else if (t.dataset.shift === 'by') {
+            const v = Number(t.value);
+            if (!Number.isInteger(v) || v < 1 || v >= war.teamSize) { setStatus(`Shift by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
+            shiftBy = v;
+            draw('[data-shift="by"]');
         } else if (t.dataset.rule === 'cleanupSecondAttackOnly') {
             draft.rules = { ...draft.rules, cleanupSecondAttackOnly: t.checked };
             commit(`[data-rule="cleanupSecondAttackOnly"]`);
@@ -195,37 +219,28 @@ export function mountPlanCard(root, war) {
             commit(`[data-rule="openHoursLeft"]`);
         }
     });
-    card.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && picking && e.target.closest('.tp-panel, [data-plan-act="pick"]')) {
-            const tag = picking;
-            picking = null;
-            draw(`[data-plan-act="pick"][data-member="${tag}"]`);
-        }
-    });
     card.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-plan-act]');
         if (!btn) return;
         const act = btn.dataset.planAct;
-        if (act === 'pick') {
-            const tag = btn.dataset.member;
-            picking = picking === tag ? null : tag;
-            draw(picking ? `#tp-${tag.slice(1)} input:not(:disabled)` : `[data-plan-act="pick"][data-member="${tag}"]`);
-        } else if (act === 'done') {
-            const tag = picking;
-            picking = null;
-            draw(`[data-plan-act="pick"][data-member="${tag}"]`);
+        if (act === 'add') {
+            adding = btn.dataset.member;
+            draw(`[data-member="${adding}"][data-slot="1"]`);
         } else if (act === 'shift') {
-            owners = shiftOwners(war, draft.optedOut);
-            picking = null;
+            const from = Number(card.querySelector('[data-shift="from"]').value);
+            const by = Number(card.querySelector('[data-shift="by"]').value);
+            if (!Number.isInteger(by) || by < 1 || by >= war.teamSize) { setStatus(`Shift by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
+            owners = shiftOwners(war, draft.optedOut, owners, from, by);
+            adding = null;
             commit('[data-plan-act="shift"]');
         } else if (act === 'mirror') {
             owners = mirrorOwners(war, draft.optedOut);
-            picking = null;
+            adding = null;
             commit('[data-plan-act="mirror"]');
         } else if (act === 'undo') {
             reset(effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults));
             dirty = false;
-            picking = null;
+            adding = null;
             setStatus('Changes undone.');
             draw('[data-plan-act="save"]');
         } else if (act === 'save' || act === 'defaults') {
@@ -237,7 +252,7 @@ export function mountPlanCard(root, war) {
                     const saved = await saveWarPlan(war.id, { strategy, optedOut, assignments, rules });
                     reset(effectivePlan(saved, store.warPlans.defaults));
                     dirty = false;
-                    picking = null;
+                    adding = null;
                     setStatus('Plan saved for the whole clan.', 'up');
                 } else {
                     await saveWarPlan('defaults', { rules: draft.rules });
@@ -264,7 +279,7 @@ export function mountPlanCard(root, war) {
                 await reloadWarPlan(war.id);
                 reset(effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults));
                 dirty = false;
-                picking = null;
+                adding = null;
                 setStatus('Loaded the latest plan. Your unsaved changes were discarded.');
                 draw('[data-plan-act="save"]');
             } catch (err) {

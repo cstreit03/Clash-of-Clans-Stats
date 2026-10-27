@@ -91,14 +91,26 @@ export function ownersToAssignments(war, plan, owners) {
 export const MAX_TARGETS = 2;
 
 /**
- * "Shift" helper: line-up members who aren't opted out take the enemy bases
- * in map order (the first active member takes #1, the next #2, …). The
- * bottom bases left over have nobody until someone is picked for them.
+ * "Shift" helper: members at map position `from` and below (not opted out)
+ * take the enemy bases in order, starting `by` places higher: with #3 and #6
+ * opted out, shifting from #4 by 1 gives #4 → #3, #5 → #4, #7 → #5, #8 → #6…
+ * Their old bases are freed first, and bases kept by members above `from`
+ * are skipped. Bases left over at the bottom stay free to give out.
  */
-export function shiftOwners(war, optedOut) {
+export function shiftOwners(war, optedOut, owners, from = 1, by = 1) {
     const out = new Set(optedOut);
-    const active = byPos(war.clan.members).filter(m => !out.has(m.tag));
-    return new Map(byPos(war.opponent.members).map((b, i) => [b.tag, active[i]?.tag ?? null]));
+    const next = new Map(owners);
+    const moving = byPos(war.clan.members).filter(m => m.mapPosition >= from && !out.has(m.tag));
+    const moved = new Set(moving.map(m => m.tag));
+    for (const [b, a] of next) if (moved.has(a)) next.set(b, null);
+    const bases = byPos(war.opponent.members);
+    let i = bases.findIndex(e => e.mapPosition >= Math.max(1, from - by));
+    for (const m of moving) {
+        while (i >= 0 && i < bases.length && next.get(bases[i].tag)) i++;
+        if (i < 0 || i >= bases.length) break;
+        next.set(bases[i++].tag, m.tag);
+    }
+    return next;
 }
 
 /**
