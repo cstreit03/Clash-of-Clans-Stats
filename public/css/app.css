@@ -509,6 +509,7 @@ a.card:hover .report-tile h3 { color: var(--accent); }
 
 .weights { display: grid; gap: 10px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .weights label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--text-2); }
+.weights .input-num { flex: none; }
 details.disclosure { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 14px; background: var(--surface-2); }
 details.disclosure summary { cursor: pointer; padding: 12px 0; font-weight: 600; font-size: 14px; list-style: none; display: flex; align-items: center; justify-content: space-between; }
 details.disclosure summary::-webkit-details-marker { display: none; }

@@ -18,6 +18,17 @@ export function inRange(wars, range) {
     return wars.filter(w => parseCoc(w.startTime) >= now - days * DAY);
 }
 
+/** First day (YYYY-MM-DD, UTC) of a time range, matching inRange; null for all time. */
+export function rangeStartDay(range) {
+    if (!range || range === 'all') return null;
+    if (range === 'month') return `${new Date().toISOString().slice(0, 7)}-01`;
+    const days = { '7d': 7, '30d': 30, '90d': 90 }[range];
+    return new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+}
+
+export const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+export const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+
 export const rangeOptions = [
     { value: '30d', label: '30 days' }, { value: '90d', label: '90 days' },
     { value: 'month', label: 'This month' }, { value: 'all', label: 'All time' }
@@ -244,6 +255,21 @@ export function membershipDelta(days) {
     const cutoff = new Date(Date.parse(`${last.date}T00:00:00Z`) - days * DAY).toISOString().slice(0, 10);
     const base = daily.find(d => d.date >= cutoff) || daily[0];
     return { now: last.member_count, delta: last.member_count - base.member_count, since: base.date };
+}
+
+/**
+ * Troops donated and received between the first and last of a member's daily
+ * snapshots ([[date, donated, received], ...], oldest first). The game resets
+ * both counters each season, so a drop counts the new value as fresh troops.
+ */
+export function donationGain(days) {
+    let donated = 0, received = 0;
+    for (let i = 1; i < days.length; i++) {
+        const d = days[i][1] ?? 0, r = days[i][2] ?? 0, pd = days[i - 1][1] ?? 0, pr = days[i - 1][2] ?? 0;
+        donated += d >= pd ? d - pd : d;
+        received += r >= pr ? r - pr : r;
+    }
+    return { donated, received, from: days[0]?.[0] ?? null, to: days.at(-1)?.[0] ?? null };
 }
 
 export function weekStart(iso) {

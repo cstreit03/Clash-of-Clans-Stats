@@ -109,6 +109,22 @@ export async function getPlayer(db, tag) {
     return { tag, daily: results };
 }
 
+/**
+ * Donated/received counters per member per day from `from` (YYYY-MM-DD) on:
+ * { from, players: { tag: [[date, donated, received], ...] } }, oldest first.
+ * The counters reset each season; the dashboard sums the daily increases.
+ */
+export async function getDonations(db, from) {
+    const since = /^\d{4}-\d{2}-\d{2}$/.test(from || '') ? from : null;
+    const sql = 'SELECT date, tag, donations, donations_received FROM member_daily';
+    const { results } = await (since
+        ? db.prepare(`${sql} WHERE date >= ? ORDER BY tag, date`).bind(since)
+        : db.prepare(`${sql} ORDER BY tag, date`)).all();
+    const players = {};
+    for (const r of results) (players[r.tag] ??= []).push([r.date, r.donations, r.donations_received]);
+    return { from: since, players };
+}
+
 export async function getStatus(db) {
     return { lastCollect: await getMeta(db, 'last_collect'), lastSuccess: await getMeta(db, 'last_success') };
 }
