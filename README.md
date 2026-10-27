@@ -104,8 +104,8 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 ### <img src="demo-images/icons/account.svg" width="20" height="20" alt=""> Clan accounts
 Members can create an account (**Sign in** in the header) so Leaders and Co-Leaders can do things only they should be able to. Nobody hands out roles: the role always comes from the game.
 
-1. **Prove the player is yours.** Enter your player tag and your in-game **API token** (in Clash of Clans: *Settings > More Settings > API Token > Show > Copy*). The Worker checks it with Clash of Clans' official `verifytoken` endpoint and confirms the player is in the clan right now.
-2. **Choose an email and password.** The email is only the sign-in name; no emails are ever sent.
+1. **Prove the player is yours.** Enter your player tag and your in-game **API token** (in Clash of Clans: *Settings > More Settings > API Token > Show > Copy*). The Worker checks it with Clash of Clans' official `verifytoken` endpoint (through the same RoyaleAPI proxy it uses for all game data) and confirms the player is in the clan right now. Only players on the clan's latest hourly roster can try, so a new member may need to wait for the next hourly update.
+2. **Choose an email and password.** The email is only the sign-in name; no emails are ever sent (and none are confirmed, see [known limitations](#accounts-security-model)).
 
 Forgot your password? Prove the player is yours again with a fresh API token and set a new one. Each player can have one account.
 
@@ -195,36 +195,48 @@ curl "http://localhost:8787/__scheduled"   # run the hourly job once
 Sign-in works locally too: browsers treat `localhost` as secure, so the `Secure` session cookie is accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
 
 ## Accounts: security model
-Accounts need **no extra setup or secrets**. They use the same `COC_API_TOKEN` and `CLAN_TAG`, and the Worker creates the tables itself. Nothing secret is in the repo: sessions and verification tickets are random values stored only as SHA-256 hashes, so no signing key is needed.
+Accounts need **no extra setup or secrets**. They use the same `COC_API_TOKEN` and `CLAN_TAG`, and the Worker creates (and, for older deployments, upgrades) the tables itself. Nothing secret is in the repo: sessions and verification tickets are random values stored only as SHA-256 hashes, so no signing key is needed.
 
-**Proving who you are.** The player's in-game API token is sent to the Worker once and passed straight to Clash of Clans (`POST /players/{tag}/verifytoken`). It is never stored or logged, and the game changes it after each use. The Worker then looks the player up live and requires them to be in `CLAN_TAG`. Success gives a random **verification ticket** (valid 10 minutes, single use) for the second step: creating the account, or setting a new password.
+**Who is trusted.** Every Clash of Clans call, including the token check below, goes through the [RoyaleAPI proxy](https://docs.royaleapi.com/proxy.html) set in `COC_API_BASE`, because Cloudflare Workers have no fixed IP for the API key's allow-list. The proxy is a **trusted third party**: it sees our API key, the player's one-time in-game token, and every answer, and a malicious or compromised proxy could claim any token is valid (and so let someone verify as any clan member, including a Leader). Point `COC_API_BASE` at a proxy you run yourself if that trust isn't acceptable. Cloudflare and Clash of Clans are trusted the same way.
 
-**Roles are always current.** A session only says *who* you are, never what you may do. Every check looks up the player's role right now: live from the Clash of Clans API (cached for at most 5 minutes), and the hourly roster snapshot clears that cache for anyone whose role changed. If the API is down it falls back to the latest roster snapshot, but only if it's less than 2 days old. Someone who is demoted or leaves the clan loses access within 5 minutes at most, and immediately once the hourly job has seen it.
+**Proving who you are.** The player's in-game API token is sent to the Worker once and forwarded, through the proxy, to Clash of Clans (`POST /players/{tag}/verifytoken`). It is never stored or logged, and the game changes it after each use. Before that, the Worker checks (locally, with no API call) that the tag is on the latest hourly roster, then looks the player up **live** and requires them to be in `CLAN_TAG`; if that lookup fails, verification stops with `503` before the token is sent, so the token isn't used up. Success gives a random **verification ticket** (valid 10 minutes, single use) for the second step: creating the account, or setting a new password.
 
-**Passwords** are 10 to 256 characters (very common or one-character-repeated ones are refused) and stored with PBKDF2-SHA256, 100,000 iterations (the most Workers allow) and a random 16-byte salt per user, compared in constant time. Emails are trimmed, lower-cased and checked for format and length. Resetting a password signs out every other session.
+**Roles are always current.** A session only says *who* you are, never what you may do. Every check looks up the player's role right now: live from the Clash of Clans API (a successful answer is reused for at most 5 minutes), and the hourly roster snapshot clears that cache for anyone whose role changed. Someone who is demoted or leaves the clan loses access within 5 minutes, and immediately once the hourly job has seen it. If the live lookup fails (error or no answer within 8 seconds), **Leader and Co-Leader access fails closed**: `requireRole` answers `503 Can't confirm your role with Clash of Clans right now` and never takes a privileged role from older data. Only non-privileged roles (Elder, Member) may then come from the roster snapshot, if it is less than 2 days old. A failed lookup is remembered for 60 seconds, so an outage doesn't mean one API call per request.
 
-**Sessions** are 32 random bytes in a `__Host-session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), so page scripts can't read it and other sites can't send it. They expire after 30 days without use (at most 90 days in total). Signing out deletes the session.
+**Passwords** are 10 to 256 characters (very common or one-character-repeated ones are refused), normalised to Unicode NFC (so an accented character typed on different devices still matches), and stored with PBKDF2-SHA256 and a random 16-byte salt per user, compared in constant time. The iteration count is `PBKDF2_ITERATIONS` (default and maximum 100,000, the most Workers allow; minimum 1,000), stored per user, and an account is re-hashed with the current count the next time it signs in. Emails are trimmed, lower-cased and checked for format and length. Resetting a password ends every other session, including one being created by a sign-in that checked the old password at the same moment: each session records the account's password version, which a reset increments.
+
+> [!NOTE]
+> **CPU limit.** One PBKDF2 run at 100,000 iterations takes about 50 ms of CPU. The Workers Free plan's limit is 10 ms per request (short bursts above it are usually tolerated). If sign-ins fail in production with **error 1102** (*Worker exceeded resource limits*), lower the cost: Worker > **Settings > Variables and Secrets > Add** > Type *Text*, name `PBKDF2_ITERATIONS`, value e.g. `20000`, then **Deploy** (with `keep_vars = true` it survives later deploys). Existing accounts still sign in (each keeps its own count) and are re-hashed on their next sign-in. Fewer iterations make a stolen database cheaper to crack, so raise it again on a paid plan.
+
+**Sessions** are 32 random bytes in a `__Host-session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), so page scripts can't read it and other sites can't send it. They expire after 30 days without use (at most 90 days in total). Signing out deletes the session. An account keeps at most its 10 newest sessions.
 
 **Cross-site requests.** Every state-changing request must come from the site's own origin (`Origin` header) and carry `X-Requested-With: fetch`, which a form on another site can't send. Everything except the account endpoints stays `GET`-only.
 
-**Guessing and lockouts.** Failed attempts are counted per IP (`CF-Connecting-IP`) and per account in D1 (hashed, so no raw IPs or emails are kept) over 15 minutes:
+**Guessing and lockouts.** Attempts are counted in D1 per 15-minute window, keyed by IP (`CF-Connecting-IP`; IPv6 by its /64, since one subscriber normally has a whole /64) and by account, hashed so no raw IPs or emails are kept. Each attempt is **reserved before** the password is hashed or Clash of Clans is called, with one atomic `UPSERT` on a counter row, so a burst of parallel requests can't get past a limit and a request cut off mid-hash still counts. A refused attempt writes nothing.
 
-| What | Limit |
-|---|---|
-| Token checks (each one calls Clash of Clans) | 10 per IP |
-| Wrong API tokens for one player | 5 per player |
-| Wrong passwords | 5 per account, 20 per IP |
-| Expired/invalid tickets, or an email already in use | 10 per IP |
+| What | Limit per 15 minutes | Over the limit |
+|---|---|---|
+| Token checks (each calls Clash of Clans) | 10 per IP | `429` |
+| Token checks, whole site (protects the API key) | 60 | `503` "Try again shortly" |
+| Password checks for one account from one IP | 5 | `429` |
+| Password checks for one account from all IPs | 30 | `429` (use *Forgot password*) |
+| Password checks from one IP, any account | 20 | `429` |
+| Password checks, whole site (caps CPU and D1 writes) | 100 | `503` |
+| Successful sign-ins to one account | 10 | `429` |
 
-Going over returns `429` with `Retry-After`. Because the per-account lockout can also be triggered by someone else, it only lasts 15 minutes, and a password reset (which needs the in-game token) lifts it.
+A successful sign-in doesn't count as a failed one. Over-limit answers carry `Retry-After`. There is no per-player limit on token checks: a wrong token can't be guessed (the game makes a new random one after each use), so other people's junk tokens can never block the right one. The sign-in limits never affect verification or *Forgot password*, and a password reset (which needs the in-game token) lifts the per-account limit, so nobody can lock an owner out of their account. Someone who knows an account's email can still slow down *signing in* to it from new places for 15 minutes at a time.
 
-**What the site reveals.** Sign-in failures always say "Email or password is wrong", and unknown emails take as long to check as known ones. Whether a player already has an account is only shown *after* proving ownership of that player, so nobody can probe other players' tags. Registration does say when an email is already used (otherwise a typo would be impossible to fix), but only to someone holding a fresh ticket for a clan member, and those attempts count toward the IP limit.
+The site-wide budgets are deliberate: they keep a flood of requests (from any number of IPs) from using up the CoC API key's quota or D1's free 100,000 writes per day, which the hourly collection needs (it uses about 5,000). Each failed sign-in costs at most 3 counter writes, so the worst case is roughly 30,000 auth writes a day for sign-ins and 12,000 for token checks, plus deleting the counters. The trade-off is that such a flood can make *new* sign-ins and verifications answer `503` until it stops; existing sessions keep working.
 
-**Headers and hardening.** Everything under `/api/auth/` is sent with `Cache-Control: no-store`, and all API responses carry `nosniff`, `frame-ancestors 'none'`, a deny-all CSP, `Referrer-Policy`, `Permissions-Policy` and HSTS. Static files get theirs from [`public/_headers`](public/_headers): a CSP that allows scripts only from the site and the exact Chart.js / Excel / PDF files on cdnjs (no inline scripts), plus the same framing, sniffing and referrer protections. If you change a CDN script URL in `index.html` or `js/export.js`, update `_headers` too. Request bodies are limited to 4 KB of JSON, all D1 queries use bound parameters, and expired sessions, tickets, attempts and cached roles are deleted by the hourly job.
+**What the site reveals.** Sign-in failures always say "Email or password is wrong", and unknown emails take as long to check as known ones. Whether a player already has an account is only shown *after* proving ownership of that player, so nobody can probe other players' tags. Registration does say when an email is already used (otherwise a typo would be impossible to fix), but that answer uses up the verification ticket, so each check costs a fresh in-game token and a site-wide-limited token check; the user is asked to verify again. Answers that reveal nothing about other accounts (a badly formed email, a weak password, or "this player already has an account", which verification already showed) keep the ticket usable.
+
+**Known limitations.** Emails are never confirmed (no emails are sent), so a clan member can register with someone else's address first ("squatting"). The real owner then has to use another address; this can't take over an account, since sign-in is per player and every account needs that player's in-game token. Rate-limit windows are fixed 15-minute blocks, so up to twice a limit can be used across a window boundary.
+
+**Headers and hardening.** Everything under `/api/auth/` is sent with `Cache-Control: no-store`, and all API responses carry `nosniff`, `frame-ancestors 'none'`, a deny-all CSP, `Referrer-Policy`, `Permissions-Policy` and HSTS. Static files get theirs from [`public/_headers`](public/_headers): a CSP that allows scripts only from the site and the exact Chart.js / Excel / PDF files on cdnjs (no inline scripts), plus the same framing, sniffing and referrer protections. If you change a CDN script URL in `index.html` or `js/export.js`, update `_headers` too. Request bodies are limited to 4 KB of JSON, all D1 queries use bound parameters, every Clash of Clans request times out after 8 seconds, and expired sessions, tickets, rate-limit counters and cached roles are deleted by the hourly job.
 
 **Using it in new endpoints.** `worker/auth.js` exports:
-- `requireRole(req, env, roles)`: resolves `{ tag, name, role }` when the request is signed in and the user's *current* role is one of `roles` (`'leader'`, `'coLeader'`, `'admin'` (Elder), `'member'`); otherwise throws an `Error` with `.status` 401 or 403. For non-GET requests it also enforces the CSRF rules above.
-- `getSession(req, env)`: `{ tag, name, role }` or `null` (`role` is `null` when the player is no longer in the clan).
+- `requireRole(req, env, roles)`: resolves `{ tag, name, role }` when the request is signed in and the user's *current* role is one of `roles` (`'leader'`, `'coLeader'`, `'admin'` (Elder), `'member'`); otherwise throws an `Error` with `.status` 401 (not signed in), 403 (role not allowed) or 503 (role can't be confirmed right now; it has `.retryAfter`). For non-GET requests it also enforces the CSRF rules above. Pass any `.status` through to the client.
+- `getSession(req, env)`: `{ tag, name, role }` or `null` (`role` is `null` when the player is no longer in the clan). When Clash of Clans can't be reached it adds `roleUnconfirmed: true`, and `role` is then at most a non-privileged role. Use it for display; authorise with `requireRole`.
 
 Front-end code sends state-changing requests with `apiPost()` from `public/js/store.js`, which adds the cookie and the required header.
 
@@ -252,7 +264,7 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `POST /api/auth/logout` | Ends this session |
 | `POST /api/auth/reset` | `{ ticket, password }` → new password, signs out all other sessions, signs in |
 
-`POST` and `PUT` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Bodies are limited to 4 KB for the account endpoints and 16 KB for war plans. Errors are `{ error, field? }` with a 4xx status; unexpected failures are a plain `500 { "error": "Something went wrong." }` (details only in the Worker's logs). War-plan responses are `Cache-Control: private, no-store`; the public data endpoints are cached for a minute in the browser and at the edge until the next collection.
+`POST` and `PUT` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Bodies are limited to 4 KB for the account endpoints and 16 KB for war plans. Errors are `{ error, field?, code? }` with a 4xx status, or `502`/`503` when Clash of Clans can't be reached or a site-wide limit is reached (with `Retry-After`); unexpected failures are a plain `500 { "error": "Something went wrong." }` (details only in the Worker's logs). War-plan responses are `Cache-Control: private, no-store`; the public data endpoints are cached for a minute in the browser and at the edge until the next collection.
 
 ## Project layout
 ```
