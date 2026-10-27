@@ -1,5 +1,5 @@
 /**
- * D1 writes used by the collector.
+ * D1 writes used by the collector, plus small meta helpers.
  */
 import { normalizeWar, isoDay } from './coc.js';
 
@@ -30,10 +30,29 @@ export async function storeClan(db, clan, date = isoDay()) {
     await db.batch(stmts);
 }
 
+/**
+ * Another clan's CWL war, cut down to what the standings need (scores, no
+ * line-ups). Our own wars are stored whole.
+ */
+export function trimCwlWar(war) {
+    const side = (s) => s && {
+        tag: s.tag, name: s.name, badgeUrls: s.badgeUrls, clanLevel: s.clanLevel,
+        attacks: s.attacks, stars: s.stars, destructionPercentage: s.destructionPercentage
+    };
+    const { clan, opponent, ...rest } = war;
+    return { ...rest, clan: side(clan), opponent: side(opponent), trimmed: true };
+}
+
+/** A CWL group without each clan's member list (the dashboard only uses the clans' names, badges and levels). */
+export function trimCwlGroup(group) {
+    return { ...group, clans: (group.clans || []).map(({ members, ...c }) => c) };
+}
+
 /** Saves one war. `opts`: { kind, ours, season, round, warTag, clanTag } */
 export async function storeWar(db, rawWar, opts = {}) {
     const kind = opts.kind || 'regular';
-    const war = opts.clanTag ? normalizeWar(rawWar, opts.clanTag) : rawWar;
+    let war = opts.clanTag ? normalizeWar(rawWar, opts.clanTag) : rawWar;
+    if (kind === 'cwl' && opts.ours === false) war = trimCwlWar(war);
     const id = kind === 'cwl' ? `cwl_${opts.warTag.replace('#', '')}` : `war_${war.startTime}`;
     await db.prepare(`INSERT OR REPLACE INTO wars
         (id, kind, ours, season, round, state, start_time, end_time, data, updated_at)
@@ -55,4 +74,22 @@ export async function setMeta(db, key, value) {
 export async function getMeta(db, key) {
     const row = await db.prepare('SELECT value FROM meta WHERE key = ?').bind(key).first();
     return row ? JSON.parse(row.value) : null;
+}
+
+/**
+ * Takes the lease `key` atomically: succeeds only when nobody holds it, or the
+ * holder started more than `staleMs` ago (a run that was killed never
+ * releases it). Resolves { release() } or null when someone else holds it.
+ */
+export async function tryLease(db, key, staleMs, at = Date.now()) {
+    const value = JSON.stringify({ startedAt: new Date(at).toISOString(), id: crypto.randomUUID() });
+    const r = await db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?)
+        ON CONFLICT (key) DO UPDATE SET value = excluded.value
+        WHERE json_extract(meta.value, '$.startedAt') IS NULL OR json_extract(meta.value, '$.startedAt') < ?`)
+        .bind(key, value, new Date(at - staleMs).toISOString()).run();
+    if ((r?.meta?.changes ?? 0) !== 1) return null;
+    return {
+        // Only deletes our own lease, never one a later run took over.
+        release: () => db.prepare('DELETE FROM meta WHERE key = ? AND value = ?').bind(key, value).run()
+    };
 }

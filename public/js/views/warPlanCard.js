@@ -1,10 +1,11 @@
 /**
  * War plan card on the war page: who attacks which enemy base, who sat the war
- * out and the rule settings. Everyone can read it; signed-in Leaders and
- * Co-Leaders can edit it, and saves go to the Worker for the whole clan.
+ * out and the rule settings. Plans are private to the clan: signed-in clan
+ * members can read them; Leaders and Co-Leaders can edit them (once a war has
+ * ended, only the Leader), and saves go to the Worker for the whole clan.
  */
-import { store, saveWarPlan } from '../store.js';
-import { esc, warPhase } from '../util.js';
+import { store, saveWarPlan, loadWarPlans, reloadWarPlan } from '../store.js';
+import { esc, warPhase, timeAgo, fmtDate } from '../util.js';
 import { seg, bindToggle } from '../ui.js';
 import { effectivePlan, baseOwners, mirrorOwners, shiftOwners, ownersToAssignments, targetsByAttacker, planSummary, byPos } from '../warPlan.js';
 
@@ -22,16 +23,47 @@ export function planCardHtml(war) {
 
 const rulesText = (r) => `First attack on your own base. Anyone may attack a base its assigned attacker hasn't hit once ${r.openHoursLeft} hours or fewer are left. A base its attacker hit without three stars can be cleaned up${r.cleanupSecondAttackOnly ? ' with a second attack' : ''}. Anything else is a violation.`;
 
+/** Shown instead of the plan when it can't be read: signed out, not a clan member, loading or failed. */
+export function plansLockedHtml(state) {
+    if (state === 'loading' || state === 'unloaded') return '<p class="note">Loading war plans…</p>';
+    if (state === 'forbidden') return '<p class="note">War plans are only for current clan members, and your account\'s player isn\'t in the clan right now.</p>';
+    if (state === 'error') return '<p class="note">Couldn\'t load war plans. Use the reload button at the top to try again.</p>';
+    return '<p class="note"><a href="#/account">Sign in as a clan member to see war plans.</a> Who attacks which base is only shared inside the clan.</p>';
+}
+
+/** store.warPlansState, treating a missing session as signed out. */
+export const plansState = () => store.session ? store.warPlansState : 'signedOut';
+
 export function mountPlanCard(root, war) {
     const card = root.querySelector('[data-plan-card]');
     if (!card) return;
     const $ = (s) => card.querySelector(s);
+    const state = plansState();
+    if (state !== 'ok') {
+        $('[data-plan-sub]').textContent = 'Private to clan members';
+        $('[data-plan-body]').innerHTML = plansLockedHtml(state);
+        $('[data-plan-signin]').textContent = '';
+        // Signed in but not loaded yet (e.g. just signed in): load, then show the plan.
+        if (state === 'unloaded' || state === 'loading') {
+            loadWarPlans().then(() => { if (card.isConnected) mountPlanCard(root, war); });
+        }
+        return;
+    }
     const ours = byPos(war.clan.members), theirs = byPos(war.opponent.members);
     const ourAt = new Map(ours.map(m => [m.mapPosition, m])), theirAt = new Map(theirs.map(e => [e.mapPosition, e]));
     const plainMirror = mirrorOwners(war, []);
     const label = (m) => m ? `#${m.mapPosition} ${m.name}` : '';
-    // store.session ({ tag, name, role } | null) comes from the accounts work; missing = signed out.
-    const canEdit = () => ['leader', 'coLeader'].includes(store.session?.role);
+    // Plans of ended wars: only the Leader may change them (the Worker enforces it too).
+    const ended = () => ['ended', 'unconfirmed'].includes(warPhase(war));
+    const role = () => store.session?.role;
+    const canEdit = () => role() === 'leader' || (role() === 'coLeader' && !ended());
+    const savedNote = () => {
+        const stored = store.warPlans.plans[war.id];
+        if (!stored) return '<p class="note">No plan saved for this war yet: everyone attacks their mirror base and nobody is opted out.</p>';
+        if (stored.frozen) return '<p class="note">No plan was saved for this war. It keeps the default rules it ended with: mirror, nobody opted out.</p>';
+        const when = stored.updatedAt ? `<span title="${esc(fmtDate(new Date(stored.updatedAt)))}">${esc(timeAgo(stored.updatedAt))}</span>` : '';
+        return `<p class="note" data-plan-saved>Saved${stored.updatedBy?.name ? ` by <b>${esc(stored.updatedBy.name)}</b>` : ''}${when ? `, ${when}` : ''}.</p>`;
+    };
 
     let draft = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
     let dirty = false, open = false;
@@ -88,7 +120,7 @@ export function mountPlanCard(root, war) {
         const editing = canEdit();
         $('[data-plan-sub]').textContent = planSummary(war, draft);
         $('[data-plan-body]').innerHTML = `
-            ${draft.saved ? '' : '<p class="note">No plan saved for this war yet: everyone attacks their mirror base and nobody is opted out.</p>'}
+            ${savedNote()}
             <details class="disclosure" data-plan-details ${open ? 'open' : ''}>
                 <summary>${editing ? 'Edit targets and rules' : 'Targets and rules'}</summary>
                 <div class="stack" style="gap:12px">
@@ -112,7 +144,9 @@ export function mountPlanCard(root, war) {
                         </div>` : ''}
                 </div>
             </details>`;
-        $('[data-plan-signin]').textContent = editing ? `Editing as ${store.session.name}.` : 'Sign in as a Leader or Co-Leader to edit this plan.';
+        $('[data-plan-signin]').textContent = editing ? `Editing as ${store.session.name}.`
+            : role() === 'coLeader' ? 'This war has ended, so only the Leader can change its plan.'
+            : 'Only Leaders and Co-Leaders can edit war plans.';
         bindToggle(card, 'planStrategy', v => {
             const owners = baseOwners(war, draft);
             draft.strategy = v;
@@ -177,13 +211,33 @@ export function mountPlanCard(root, war) {
                     setStatus('Plan saved for the whole clan.', 'up');
                 } else {
                     await saveWarPlan('defaults', { rules: draft.rules });
-                    setStatus('Default rules saved: wars without a saved plan use them.', 'up');
+                    setStatus('Default rules saved: wars that haven\'t ended and have no saved plan use them.', 'up');
                 }
                 draw(`[data-plan-act="${act}"]`);
             } catch (err) {
-                const why = err.status === 401 ? 'you are signed out. Sign in again and retry.'
-                    : err.status === 403 ? 'only Leaders and Co-Leaders can change war plans.' : err.message;
+                const why = err.status === 401 ? 'you are signed out. Sign in again and retry.' : err.message;
                 setStatus(`Not saved: ${why}`, 'down');
+                if (err.status === 409) {
+                    // Someone else saved first: offer their version (this discards the edits here).
+                    const reload = document.createElement('button');
+                    reload.type = 'button';
+                    reload.className = 'btn';
+                    reload.dataset.planAct = 'reload';
+                    reload.textContent = 'Load the latest plan';
+                    $('[data-plan-status]').append(' ', reload);
+                }
+                btn.disabled = false;
+            }
+        } else if (act === 'reload') {
+            btn.disabled = true;
+            try {
+                await reloadWarPlan(war.id);
+                draft = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
+                dirty = false;
+                setStatus('Loaded the latest plan. Your unsaved changes were discarded.');
+                draw('[data-plan-act="save"]');
+            } catch (err) {
+                setStatus(`${err.message}. Use the reload button at the top.`, 'down');
                 btn.disabled = false;
             }
         }
