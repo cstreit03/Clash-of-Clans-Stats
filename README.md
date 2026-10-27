@@ -24,12 +24,18 @@ Each tracked war opens a breakdown: scoreboard, prediction (with how it was calc
 
 #### How the prediction works
 Every remaining attack is simulated 2,000 times (1,200 for wars bigger than 30 v 30):
-- **Attacker skill.** Our clan's level comes from its war log. Each member is then adjusted up or down from that level by their own tracked attacks, allowing for the Town Halls they hit. The opponent's level comes from **their public war log**, which the Worker fetches when a war starts. If their log is private, it comes from their win/loss record; with no data at all, from how our recent opponents performed against us. Attacks they make during the war refine it further.
+- **Attacker skill.** Our clan's level comes from its war log. Each member is then adjusted up or down from that level by their own tracked attacks, allowing for the Town Halls they hit. The opponent's level comes from **their public war log**, which the Worker fetches when a war starts. If their log is private, it comes from how our recent opponents performed against us (a private log hides losses, so a win count alone isn't used).
 - **Town Hall gap.** Attacking up is penalised and capped; attacking down helps a little.
 - **Attack usage.** How often each side actually uses its attacks.
-- **Form.** Every run draws each clan's level from its recent wars, so good and bad days, perfect clears that end in draws, and upsets happen as often as they really do. Backtested on our last 30 wars, the model gives 44% win / 50% draw / 6% loss against the actual 47% / 40% / 13%.
+- **Form.** Every run draws each clan's level from its recent wars, so good and bad days, perfect clears that end in draws, and upsets happen as often as they really do.
 
-Stars already on the board are kept; only the remaining attacks are simulated.
+**It adapts as the war goes on.** Each clan's form is re-weighted by how well it explains the attacks already made, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out. The Worker records how far the war has got every hour, so the model also learns when your wars' attacks usually happen.
+
+**It learns across wars.** Before each prediction, the model replays its own pre-war predictions for up to 20 earlier tracked wars and compares them with the results. If it keeps over- or under-rating us, or a kind of opponent (public vs. private war log), it corrects for that, weighted toward recent wars and cautiously while there are only a few.
+
+**The pre-war prediction stays visible.** During battle day the current war shows the live chances and the ones from before battle. The war page charts the chances attack by attack, and once a war ends it shows what was predicted against the result. The Wars page has a **prediction track record** for recent tracked wars, with an accuracy score.
+
+Stars already on the board are kept; only the remaining attacks are simulated. Pre-war predictions are recalculated from what was known before the war started (earlier wars and the opponent's profile), so they show what the current model would have said then.
 
 ### <img src="demo-images/icons/cwl.svg" width="20" height="20" alt=""> CWL
 Clan War League is captured every hour during league week:

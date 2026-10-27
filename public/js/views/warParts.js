@@ -1,8 +1,9 @@
 /**
  * War building blocks shared by Overview, Wars and War detail.
  */
-import { esc, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult } from '../util.js';
-import { predictWar } from '../predict.js';
+import { esc, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult } from '../util.js';
+import { predictWar, prewarPrediction, predictionTimeline } from '../predict.js';
+import { chart, cssVar } from '../charts.js';
 import { store } from '../store.js';
 
 export function phaseBadge(phase, kind, round) {
@@ -20,14 +21,18 @@ export function resultBadge(result) {
     return result ? `<span class="badge ${result}">${resultLabel[result]}</span>` : '';
 }
 
-/** Scoreboard card for one war. Countdown elements update via startCountdowns(). */
-export function warHero(war, { link = true, title = '' } = {}) {
+/**
+ * Scoreboard card for one war. Countdown elements update via startCountdowns().
+ * `review`: also show the pre-war prediction once the war has ended (war detail).
+ */
+export function warHero(war, { link = true, title = '', review = false } = {}) {
     const phase = warPhase(war);
     const total = war.teamSize * (war.attacksPerMember || 2);
     const target = phase === 'preparation' ? parseCoc(war.startTime) : phase === 'inWar' ? parseCoc(war.endTime) : null;
     const res = phase === 'ended' ? scoreResult(war.clan.stars, war.opponent.stars, war.clan.destructionPercentage, war.opponent.destructionPercentage) : null;
     const scoreClass = res === 'win' ? 'up' : res === 'loss' ? 'down' : '';
     const label = phase === 'preparation' ? 'Battle starts in' : 'Ends in';
+    const predicted = phase === 'preparation' || phase === 'inWar' || (review && phase === 'ended');
 
     return `<section class="card war-hero" aria-label="${esc(title || `War against ${war.opponent.name}`)}">
         <div class="war-hero-top">
@@ -49,12 +54,16 @@ export function warHero(war, { link = true, title = '' } = {}) {
                 <div class="min-w-0"><p class="team-name">${esc(war.opponent.name)}</p><p class="team-sub">${war.opponent.attacks || 0}/${total} attacks</p></div>
             </div>
         </div>
-        ${phase === 'preparation' || phase === 'inWar' ? `<div class="prob" data-prediction="${esc(war.id)}"><p class="note">Calculating win probability…</p></div>` : ''}
+        ${predicted ? `<div class="prob" data-prediction="${esc(war.id)}"><p class="note">${phase === 'ended' ? 'Checking the pre-war prediction…' : 'Calculating win probability…'}</p></div>` : ''}
         ${link ? `<div class="prob" style="padding-top:0;border-top:0"><a class="btn" href="#/wars/${encodeURIComponent(war.id)}">Open war details</a></div>` : ''}
     </section>`;
 }
 
-/** Fills [data-prediction] placeholders after first paint (the simulation takes a moment). */
+/**
+ * Fills [data-prediction] placeholders after first paint (the simulation takes a moment).
+ * Live wars get the current prediction plus the one made before battle day;
+ * on the war page (`detailed`) the chance is also charted through the war.
+ */
 export function fillPredictions(root, { detailed = false } = {}) {
     const slots = root.querySelectorAll('[data-prediction]');
     if (!slots.length) return;
@@ -62,48 +71,154 @@ export function fillPredictions(root, { detailed = false } = {}) {
         for (const slot of slots) {
             const war = store.wars.find(w => w.id === slot.dataset.prediction);
             if (!war || !slot.isConnected) continue;
-            const p = predictWar(war, store.wars, { sims: war.teamSize > 30 ? 1200 : 2000 });
-            slot.innerHTML = p ? predictionHtml(p, war, detailed) : '';
+            const phase = warPhase(war);
+            const live = phase === 'ended' ? null : predictWar(war, store.wars, { sims: war.teamSize > 30 ? 1200 : 2000 });
+            const pre = phase === 'inWar' || phase === 'ended' ? prewarPrediction(war, store.wars) : null;
+            if (!live && !pre) { slot.innerHTML = ''; continue; }
+            slot.innerHTML = live ? predictionHtml(live, war, detailed, pre) : reviewHtml(pre, war, detailed);
+            if (detailed && phase !== 'preparation') drawTimeline(slot, war);
         }
     }, 30);
 }
 
-export function predictionHtml(p, war, detailed) {
-    const pc = (x) => `${Math.round(x * 100)}%`;
-    const verdict = { win: 'Likely win', loss: 'Likely loss', draw: 'Likely draw' }[p.outcome];
-    const phase = warPhase(war);
-    return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <p class="card-title" style="font-size:15px">${verdict} <span class="muted" style="color:var(--muted);font-weight:500">· ${pc(Math.max(p.pWin, p.pDraw, p.pLoss))}</span></p>
-            <p class="note">Projected ${Math.round(p.us.mean)}–${Math.round(p.them.mean)} stars</p>
-        </div>
-        <div class="prob-bar" role="img" aria-label="Win ${pc(p.pWin)}, draw ${pc(p.pDraw)}, loss ${pc(p.pLoss)}">
+const pc = (x) => `${Math.round(x * 100)}%`;
+const verdicts = { win: 'Likely win', loss: 'Likely loss', draw: 'Likely draw' };
+
+function probBar(p, thin = false) {
+    return `<div class="prob-bar${thin ? ' thin' : ''}" role="img" aria-label="Win ${pc(p.pWin)}, draw ${pc(p.pDraw)}, loss ${pc(p.pLoss)}">
             ${p.pWin > 0.005 ? `<span class="w" style="width:${p.pWin * 100}%"></span>` : ''}
             ${p.pDraw > 0.005 ? `<span class="d" style="width:${p.pDraw * 100}%"></span>` : ''}
             ${p.pLoss > 0.005 ? `<span class="l" style="width:${p.pLoss * 100}%"></span>` : ''}
+        </div>`;
+}
+
+/** "Before battle: Win 45% · Draw 42% · Loss 13%" with a thin bar. */
+function prewarLine(pre) {
+    return `<div class="prewar">
+            <p class="note"><b>Before battle:</b> Win ${pc(pre.pWin)} · Draw ${pc(pre.pDraw)} · Loss ${pc(pre.pLoss)} · projected ${Math.round(pre.us.mean)}–${Math.round(pre.them.mean)}</p>
+            ${probBar(pre, true)}
+        </div>`;
+}
+
+export function predictionHtml(p, war, detailed, pre = null) {
+    const phase = warPhase(war);
+    return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <p class="card-title" style="font-size:15px">${verdicts[p.outcome]} <span class="muted" style="color:var(--muted);font-weight:500">· ${pc(Math.max(p.pWin, p.pDraw, p.pLoss))}</span></p>
+            <p class="note">Projected ${Math.round(p.us.mean)}–${Math.round(p.them.mean)} stars</p>
         </div>
+        ${probBar(p)}
         <div class="prob-legend" aria-hidden="true">
             <span><i style="background:var(--chart-good)"></i>Win <b>${pc(p.pWin)}</b></span>
             <span><i style="background:var(--chart-neutral)"></i>Draw <b>${pc(p.pDraw)}</b></span>
             <span><i style="background:var(--chart-bad)"></i>Loss <b>${pc(p.pLoss)}</b></span>
         </div>
-        ${detailed ? `
+        ${pre && phase === 'inWar' ? prewarLine(pre) : ''}
+        ${detailed ? `<div data-timeline></div>${explainHtml(p, war)}` : ''}`;
+}
+
+/** Ended war: what we predicted before battle day against what happened. */
+function reviewHtml(pre, war, detailed) {
+    const result = warResult(war);
+    const chance = { win: pre.pWin, draw: pre.pDraw, loss: pre.pLoss }[result];
+    const called = pre.outcome === result;
+    return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
+            <p class="card-title" style="font-size:15px">Before battle: ${verdicts[pre.outcome].toLowerCase()} <span class="muted" style="color:var(--muted);font-weight:500">· ${pc(Math.max(pre.pWin, pre.pDraw, pre.pLoss))}</span></p>
+            <p class="note">Projected ${Math.round(pre.us.mean)}–${Math.round(pre.them.mean)}, finished ${war.clan.stars}–${war.opponent.stars}</p>
+        </div>
+        ${probBar(pre)}
+        <div class="prob-legend" aria-hidden="true">
+            <span><i style="background:var(--chart-good)"></i>Win <b>${pc(pre.pWin)}</b></span>
+            <span><i style="background:var(--chart-neutral)"></i>Draw <b>${pc(pre.pDraw)}</b></span>
+            <span><i style="background:var(--chart-bad)"></i>Loss <b>${pc(pre.pLoss)}</b></span>
+        </div>
+        <p class="note" style="margin-top:8px">${called ? `Called it: the ${resultLabel[result].toLowerCase()} was the most likely result.` : `The ${resultLabel[result].toLowerCase()} was given ${pc(chance)} before battle.`}</p>
+        ${detailed ? `<div data-timeline></div>${explainHtml(pre, war)}` : ''}`;
+}
+
+function explainHtml(p, war) {
+    const phase = warPhase(war);
+    const i = p.inputs, cal = p.calibration;
+    const skillChange = (f) => Math.abs(f.now - f.before) < 0.01 ? 'no change yet' : `${f.before.toFixed(2)} → ${f.now.toFixed(2)}`;
+    const signedSkill = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2)}`;
+    const kindText = { log: 'with a public war log', record: 'with a private war log but a full record', typical: 'without a public war log', none: 'with no history' }[i.theirKind];
+    return `
         <details class="disclosure" style="margin-top:12px">
             <summary>How this is calculated</summary>
             <div class="stack" style="gap:10px">
                 <p class="note">Every remaining attack is simulated ${war.teamSize > 30 ? '1,200' : '2,000'} times. Each attack's stars depend on the attacker's skill, the Town Hall gap to the target and how often that side uses its attacks. Every run also draws each clan's form from its recent wars, so good and bad days (and perfect clears that end in draws) show up as often as they really happen. Stars already on the board are kept${phase === 'preparation' ? ' (none yet: it’s preparation day)' : ''}.</p>
+                <p class="note"><b>As the war goes on</b> the prediction updates from the attacks made so far: each clan's form is re-weighted by how well it explains them, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out${i.attackCurveWars ? ` (the pace comes from ${i.attackCurveWars} earlier war${i.attackCurveWars === 1 ? '' : 's'} recorded hour by hour)` : ''}.</p>
                 <div class="table-wrap"><table class="table">
                     <thead><tr><th scope="col"></th><th scope="col" class="num">Us</th><th scope="col" class="num">Opponent</th></tr></thead>
                     <tbody>
-                        <tr><td>Skill (expected stars vs. equal TH)</td><td class="num">${p.inputs.ourSkill.toFixed(2)}</td><td class="num">${p.inputs.theirSkill.toFixed(2)}</td></tr>
-                        <tr><td>Attack usage</td><td class="num">${pc(p.inputs.ourUsage)}</td><td class="num">${pc(p.inputs.theirUsage)}</td></tr>
-                        <tr><td>Average Town Hall</td><td class="num">${p.inputs.ourAvgTh.toFixed(1)}</td><td class="num">${p.inputs.theirAvgTh.toFixed(1)}</td></tr>
+                        <tr><td>Skill (expected stars vs. equal TH)</td><td class="num">${i.ourSkill.toFixed(2)}</td><td class="num">${i.theirSkill.toFixed(2)}</td></tr>
+                        ${i.ourForm.attacks || i.theirForm.attacks ? `<tr><td>Form from attacks in this war</td><td class="num">${skillChange(i.ourForm)}</td><td class="num">${skillChange(i.theirForm)}</td></tr>` : ''}
+                        <tr><td>Attack usage</td><td class="num">${pc(i.ourUsage)}</td><td class="num">${pc(i.theirUsage)}</td></tr>
+                        <tr><td>Average Town Hall</td><td class="num">${i.ourAvgTh.toFixed(1)}</td><td class="num">${i.theirAvgTh.toFixed(1)}</td></tr>
                         <tr><td>Projected stars (80% range)</td><td class="num">${Math.round(p.us.mean)} (${p.us.lo}–${p.us.hi})</td><td class="num">${Math.round(p.them.mean)} (${p.them.lo}–${p.them.hi})</td></tr>
                         <tr><td>Projected destruction</td><td class="num">${p.us.dest.toFixed(1)}%</td><td class="num">${p.them.dest.toFixed(1)}%</td></tr>
                     </tbody>
                 </table></div>
-                <p class="note"><b>Us:</b> ${esc(p.inputs.ourSource)}${p.inputs.ourAttacksTracked ? `; each member adjusted up or down by their tracked attacks (${p.inputs.ourAttacksTracked} so far), allowing for the Town Halls they hit` : ''}. <b>Opponent:</b> ${esc(p.inputs.theirSource)}, refined by attacks they make in this war.</p>
+                <p class="note"><b>Us:</b> ${esc(i.ourSource)}${i.ourAttacksTracked ? `; each member adjusted up or down by their tracked attacks (${i.ourAttacksTracked} so far), allowing for the Town Halls they hit` : ''}. <b>Opponent:</b> ${esc(i.theirSource)}.</p>
+                ${cal ? `<p class="note"><b>Learning from past predictions:</b> ${cal.wars
+                    ? `checked against ${cal.wars} earlier tracked war${cal.wars === 1 ? '' : 's'}, the model corrects our level by ${signedSkill(cal.us)}${cal.themWars
+                        ? `, from ${cal.themWars} opponent${cal.themWars === 1 ? '' : 's'} ${kindText}, theirs by ${signedSkill(cal.them)}`
+                        : ` and leaves theirs as is (no earlier opponent ${kindText} to learn from yet)`}. Corrections grow as more wars confirm them.`
+                    : 'no earlier tracked wars to learn from yet; corrections start after the first one ends.'}</p>` : ''}
             </div>
-        </details>` : ''}`;
+        </details>`;
+}
+
+/** Charts win/draw/loss chances through the war (computed in the background). */
+function drawTimeline(slot, war) {
+    const box = slot.querySelector('[data-timeline]');
+    if (!box) return;
+    box.innerHTML = '<p class="note" style="margin-top:12px">Replaying the war attack by attack…</p>';
+    predictionTimeline(war, store.wars, { cancelled: () => !box.isConnected }).then(points => {
+        if (!points || !box.isConnected) return;
+        const ended = points[points.length - 1].result;
+        const series = points.filter(x => x.p);
+        if (series.length < 2) { box.innerHTML = ''; return; }
+        const timeOf = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        const first = series[0].p, last = series[series.length - 1].p;
+        const summary = `Win chance ${pc(first.pWin)} before battle, ${pc(last.pWin)} ${ended ? `after ${series[series.length - 1].k} attacks; result: ${resultLabel[ended].toLowerCase()}` : 'now'}.`;
+        box.innerHTML = `<div style="margin-top:14px">
+                <p class="card-title" style="font-size:14px">Chances through the war</p>
+                <p class="note">${war.timeline?.length ? 'Replayed attack by attack against the hourly snapshots.' : 'Replayed attack by attack; times are estimated (hourly snapshots are recorded from now on).'}</p>
+                <div class="chart-box sm" style="margin-top:8px"><canvas role="img" aria-label="${esc(summary)}"></canvas></div>
+            </div>`;
+        const pct100 = (k) => series.map(x => Math.round(x.p[k] * 1000) / 10);
+        const area = (label, data, color, fill) => ({ label, data, borderColor: color, backgroundColor: color + '99', borderWidth: 1.5, fill, pointRadius: 0, pointHoverRadius: 3, tension: 0.2 });
+        chart(box.querySelector('canvas'), {
+            type: 'line',
+            data: {
+                labels: series.map(x => x.k === 0 ? 'Start' : `${x.k}`),
+                datasets: [area('Win', pct100('pWin'), cssVar('--chart-good'), 'origin'), area('Draw', pct100('pDraw'), cssVar('--chart-neutral'), '-1'), area('Loss', pct100('pLoss'), cssVar('--chart-bad'), '-1')]
+            },
+            options: {
+                scales: {
+                    x: { grid: { display: false }, title: { display: true, text: 'Attacks made' }, ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+                    y: { stacked: true, min: 0, max: 100, ticks: { stepSize: 25, callback: (v) => `${v}%` } }
+                },
+                plugins: { tooltip: { callbacks: {
+                    title: (items) => { const x = series[items[0].dataIndex]; return x.k === 0 ? 'Before battle' : `After ${x.k} attacks · ${timeOf(x.t)}${war.timeline?.length ? '' : ' (est.)'}`; },
+                    label: (item) => `${item.dataset.label} ${item.parsed.y}%`
+                } } }
+            }
+        });
+    });
+}
+
+/** Pre-war predictions for ended tracked wars, newest first: [{ war, pre, result }] (computed in the background). */
+export async function predictionRecord(wars, { limit = 10, cancelled = () => false } = {}) {
+    const list = wars.filter(w => warPhase(w) === 'ended').sort((a, b) => b.startTime.localeCompare(a.startTime)).slice(0, limit);
+    const out = [];
+    for (const war of list) {
+        await new Promise(res => setTimeout(res, 0));
+        if (cancelled()) return null;
+        const pre = prewarPrediction(war, store.wars);
+        if (pre) out.push({ war, pre, result: warResult(war) });
+    }
+    return out;
 }
 
 /** Ticks every [data-countdown] once a second; returns a stop function. */

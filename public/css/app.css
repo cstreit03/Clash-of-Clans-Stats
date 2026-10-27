@@ -446,6 +446,8 @@ a.list-item:hover .li-title { color: var(--accent); }
 .prob-bar .l { background: var(--chart-bad); }
 .prob-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; margin-top: 8px; font-size: 13px; color: var(--text-2); }
 .prob-legend b { font-weight: 700; color: var(--text); }
+.prob-bar.thin { height: 6px; margin-top: 6px; }
+.prewar { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .prob-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 
 .war-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); text-decoration: none; min-height: 74px; }

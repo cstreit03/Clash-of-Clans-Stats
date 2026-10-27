@@ -79,7 +79,7 @@ export function render(root, { id }) {
             ${exportButtons()}
         </div>
         <div class="stack">
-            ${warHero(war, { link: false })}
+            ${warHero(war, { link: false, review: true })}
             ${phase !== 'preparation' ? `<div class="kpis five">
                 ${kpi('Avg stars', avg(ourAtks, 'stars')?.toFixed(2) ?? '—', `opponent ${avg(theirAtks, 'stars')?.toFixed(2) ?? '—'}`)}
                 ${kpi('Avg destruction', ourAtks.length ? `${avg(ourAtks, 'destructionPercentage').toFixed(1)}%` : '—', `opponent ${theirAtks.length ? avg(theirAtks, 'destructionPercentage').toFixed(1) + '%' : '—'}`)}

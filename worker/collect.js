@@ -46,7 +46,7 @@ export async function collect(env) {
         const isCwl = await db.prepare("SELECT 1 FROM wars WHERE kind = 'cwl' AND ours = 1 AND start_time = ?")
             .bind(war.startTime).first();
         if (isCwl) return 'cwl war (stored by cwl step)';
-        await attachOpponentProfile(api, db, `war_${war.startTime}`, war, war.opponent?.tag);
+        await carryOver(api, db, `war_${war.startTime}`, war, war.opponent?.tag);
         await storeWar(db, war, { kind: 'regular', clanTag });
         return war.state;
     });
@@ -87,7 +87,7 @@ async function collectCwl(api, db, clanTag, tag) {
             const ours = war.clan?.tag === clanTag || war.opponent?.tag === clanTag;
             if (ours) {
                 const opponentTag = war.clan?.tag === clanTag ? war.opponent?.tag : war.clan?.tag;
-                await attachOpponentProfile(api, db, `cwl_${warTag.replace('#', '')}`, war, opponentTag);
+                await carryOver(api, db, `cwl_${warTag.replace('#', '')}`, war, opponentTag);
             }
             await storeWar(db, { attacksPerMember: 1, ...war }, {
                 kind: 'cwl', ours, season: group.season, round: i + 1, warTag, clanTag
@@ -134,13 +134,25 @@ async function collectWarLog(api, db, tag) {
 }
 
 /**
- * Adds the opponent's clan profile and war-log summary to a war (input for
- * the win predictor). Fetched once per war and carried over on later updates.
+ * Keeps what we add to a war across hourly updates (inputs for the win predictor):
+ * - opponentProfile: the opponent's clan profile and war-log summary, fetched once per war
+ * - timeline: one { at, order } entry per collection on battle day, where `order`
+ *   is the newest attack made by then. It shows how far the war had got at each
+ *   hour, so the predictor can replay the war against the clock and learn
+ *   when attacks usually happen.
  */
-async function attachOpponentProfile(api, db, id, war, opponentTag) {
+async function carryOver(api, db, id, war, opponentTag) {
     const row = await db.prepare('SELECT data FROM wars WHERE id = ?').bind(id).first();
-    const existing = row ? JSON.parse(row.data).opponentProfile : null;
-    if (existing) { war.opponentProfile = existing; return; }
+    const existing = row ? JSON.parse(row.data) : {};
+
+    war.timeline = existing.timeline || [];
+    if (war.state === 'inWar' || war.state === 'warEnded') {
+        const order = Math.max(0, ...[war.clan, war.opponent].flatMap(side => (side?.members || []).flatMap(m => (m.attacks || []).map(a => a.order))));
+        const last = war.timeline[war.timeline.length - 1];
+        if (!last || last.order !== order) war.timeline.push({ at: new Date().toISOString(), order });
+    }
+
+    if (existing.opponentProfile) { war.opponentProfile = existing.opponentProfile; return; }
     if (!opponentTag || war.state === 'warEnded') return;
     try {
         war.opponentProfile = await clanWarProfile(api, opponentTag);

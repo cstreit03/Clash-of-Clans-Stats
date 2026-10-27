@@ -253,8 +253,8 @@ export function weekStart(iso) {
 }
 
 /** Our clan's war-log summary (same shape the Worker stores for opponents). */
-export function ourWarLogSummary() {
-    const wars = (store.history?.warlog || []).filter(i => i.result && (i.attacksPerMember || 2) === 2 && i.teamSize).slice(-30);
+export function ourWarLogSummary(entries = store.history?.warlog || []) {
+    const wars = entries.filter(i => i.result && (i.attacksPerMember || 2) === 2 && i.teamSize).slice(-30);
     if (!wars.length) return null;
     const avg = (fn) => wars.reduce((s, w) => s + fn(w), 0) / wars.length;
     return {

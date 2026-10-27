@@ -6,24 +6,36 @@
  *  - the attacker's skill: expected stars against an equal Town Hall.
  *      Our members: their tracked war attacks, shrunk toward the clan average.
  *      Opponents: their public war log (star rate converted to per-attack skill),
- *      else their win/loss record, refined by attacks they make in this war.
+ *      else their win/loss record, else how our recent opponents did against us.
+ *      Attacks made in this war refine each attacker further.
  *  - the Town Hall gap between attacker and target (attacking up is penalised
  *    and capped; attacking down helps a little).
- *  - attack usage: how often each side's members actually use their attacks.
- * Each simulation also draws both clans' level from their recent wars, so a
- * clan that sometimes clears every base and sometimes doesn't is modelled that
- * way: this is what produces realistic numbers of draws and upsets (checked
- * against our own last 30 wars).
+ *  - attack usage: how often each side's members use their attacks, allowing
+ *    for how much of battle day is left and how many attacks are in so far.
+ * Each simulation draws both clans' level ("form") from their recent wars, so
+ * good and bad days, perfect clears that end in draws, and upsets happen as
+ * often as they really do. Once battle day starts, each level is weighted by
+ * how well it explains the attacks already made, so the prediction follows
+ * the war as it unfolds instead of sticking to the pre-war picture.
+ * Across wars the model checks its own pre-war predictions against the
+ * results and corrects for any systematic over- or under-estimate.
  * Stars and destruction already on the board are kept; only remaining attacks
  * are simulated. Targets are picked greedily for the most new stars, lower map
  * positions attacking first, which approximates mirror-then-cleanup play.
  */
-import { warPhase } from './util.js';
+import { warPhase, parseCoc, warResult } from './util.js';
+import { store } from './store.js';
 import { ourWarLogSummary } from './stats.js';
 
 const PRIOR_SKILL = 2.2;      // league-average expected stars vs. an equal TH
 const SHRINK = 5;             // pseudo-attacks pulling a member toward their clan average
 const USAGE_SHRINK = 4;
+const USAGE_EVIDENCE = 0.5;   // share of a side's attack slots backing its usual usage once battle day starts
+const CALIBRATION_SHRINK = 3; // pseudo-wars pulling learned corrections toward zero
+const CALIBRATION_WARS = 20;
+const FORM_BANDWIDTH = 0.12;
+const LEVELS = Array.from({ length: 55 }, (_, i) => Math.round((0.3 + i * 0.05) * 100) / 100);
+const clampSkill = (x) => Math.max(0.3, Math.min(3, x));
 
 /* P(0..3 stars) anchored by expected stars; linear in between. */
 const ANCHORS = [
@@ -166,8 +178,88 @@ function neutralStars(attacks) {
     return attacks.reduce((s, a) => s + Math.min(3, Math.max(0, a.stars - thShift(a.d))), 0) / attacks.length;
 }
 
-/** Our members' skill and usage from every tracked war (current war included). */
-function ourMemberModel(wars) {
+/** Every attack in a war, both sides, in the order they were made. */
+function attacksOf(war) {
+    return ['clan', 'opponent'].flatMap(side => (war[side].members || []).flatMap(m => m.attacks || []))
+        .sort((a, b) => a.order - b.order);
+}
+
+/** The war as it stood after its first `k` attacks (both sides, by attack order). */
+export function warAt(war, k) {
+    const w = structuredClone(war);
+    const keep = new Set(attacksOf(war).slice(0, k).map(a => a.order));
+    w.state = k === 0 ? 'preparation' : 'inWar';
+    for (const side of ['clan', 'opponent']) {
+        for (const m of w[side].members || []) m.attacks = (m.attacks || []).filter(a => keep.has(a.order));
+    }
+    // A base's best attack and each side's score follow from the attacks kept.
+    for (const [side, other] of [['clan', 'opponent'], ['opponent', 'clan']]) {
+        const bases = new Map((w[other].members || []).map(m => [m.tag, m]));
+        for (const b of bases.values()) delete b.bestOpponentAttack;
+        let attacks = 0;
+        for (const m of w[side].members || []) for (const a of m.attacks) {
+            attacks++;
+            const b = bases.get(a.defenderTag), best = b?.bestOpponentAttack;
+            if (b && (!best || a.stars > best.stars || (a.stars === best.stars && a.destructionPercentage > best.destructionPercentage))) b.bestOpponentAttack = a;
+        }
+        const list = [...bases.values()];
+        w[side].attacks = attacks;
+        w[side].stars = list.reduce((s, b) => s + (b.bestOpponentAttack?.stars || 0), 0);
+        w[side].destructionPercentage = list.reduce((s, b) => s + (b.bestOpponentAttack?.destructionPercentage || 0), 0) / (w.teamSize || 1);
+    }
+    return w;
+}
+
+/* ---- When attacks happen during battle day ---- */
+const PRIOR_CURVE = (tau) => 1 - (1 - tau) ** 1.4;
+const CURVE_BINS = 10, CURVE_PRIOR_WARS = 3;
+
+/**
+ * Share of a war's eventual attacks made by `tau` (share of battle day gone).
+ * Learned from the hourly snapshots of past wars (war.timeline), blended with
+ * a front-loaded prior while there are few of them.
+ */
+function attackCurve(wars) {
+    const sums = new Float64Array(CURVE_BINS + 1);
+    let n = 0;
+    for (const w of wars) {
+        if (warPhase(w) !== 'ended' || !(w.timeline?.length >= 3)) continue;
+        const orders = attacksOf(w).map(a => a.order);
+        if (!orders.length) continue;
+        const start = parseCoc(w.startTime).getTime(), span = parseCoc(w.endTime).getTime() - start;
+        const pts = [[0, 0], ...w.timeline
+            .map(p => [(Date.parse(p.at) - start) / span, orders.filter(o => o <= p.order).length / orders.length])
+            .filter(([t]) => t > 0 && t < 1), [1, 1]].sort((a, b) => a[0] - b[0]);
+        for (let b = 0; b <= CURVE_BINS; b++) sums[b] += interpolate(pts, b / CURVE_BINS);
+        n++;
+    }
+    const table = Array.from({ length: CURVE_BINS + 1 }, (_, b) => (PRIOR_CURVE(b / CURVE_BINS) * CURVE_PRIOR_WARS + sums[b]) / (CURVE_PRIOR_WARS + n));
+    const pts = table.map((v, b) => [b / CURVE_BINS, v]);
+    const fn = (tau) => interpolate(pts, Math.min(1, Math.max(0, tau)));
+    fn.inverse = (share) => {
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (fn(mid) < share) lo = mid; else hi = mid; }
+        return lo;
+    };
+    fn.wars = n;
+    return fn;
+}
+
+function interpolate(pts, x) {
+    for (let i = 1; i < pts.length; i++) {
+        const [x1, y1] = pts[i];
+        if (x <= x1) {
+            const [x0, y0] = pts[i - 1];
+            return x1 === x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+        }
+    }
+    return pts[pts.length - 1][1];
+}
+
+/* ---- Clan models ---- */
+
+/** Our members' skill and usage from tracked wars before this one. */
+function ourMemberModel(wars, log) {
     const perMember = new Map();
     const all = [];
     let used = 0, available = 0;
@@ -191,119 +283,228 @@ function ourMemberModel(wars) {
     }
     // The clan's level comes from its war log (same measure as the opponent's);
     // tracked attacks only say how each member compares to the clan average.
-    const log = ourWarLogSummary();
     const attackAvg = all.length ? neutralStars(all) : null;
     const clanUsage = available >= 20 ? used / available : log?.attackUsage ?? 0.9;
     const logUsage = log?.attackUsage || clanUsage;
     const clanSkill = log ? skillFromStarRate(log.starRate, logUsage) : attackAvg ?? PRIOR_SKILL;
+    const relative = new Map(), usage = new Map();
+    for (const [tag, rec] of perMember) {
+        const n = rec.attacks.length;
+        relative.set(tag, n && attackAvg != null ? (neutralStars(rec.attacks) - attackAvg) * n / (n + SHRINK) : 0);
+        usage.set(tag, (rec.used + clanUsage * USAGE_SHRINK) / (rec.available + USAGE_SHRINK));
+    }
     return {
         clanSkill, clanUsage, attackCount: all.length, source: log ? `our last ${log.wars} wars: ${Math.round(log.starRate * 100)}% of stars won` : 'tracked attacks',
         // One clan level per past war, so simulations reflect good and bad days.
         draws: log ? log.starRates.map(r => skillFromStarRate(r, logUsage)) : [clanSkill],
-        member(tag, base = clanSkill) {
-            const rec = perMember.get(tag);
-            const n = rec?.attacks.length || 0;
-            const relative = n && attackAvg != null ? (neutralStars(rec.attacks) - attackAvg) * n / (n + SHRINK) : 0;
-            const skill = Math.max(0.3, Math.min(3, base + relative));
-            const usage = rec ? (rec.used + clanUsage * USAGE_SHRINK) / (rec.available + USAGE_SHRINK) : clanUsage;
-            return { skill, usage, attacks: n };
-        }
+        /** How far a member sits above or below the clan level. */
+        relative: (tag) => relative.get(tag) ?? 0,
+        usage: (tag) => usage.get(tag) ?? clanUsage
     };
 }
 
 /**
  * Opponent clan skill: their war log > their win/loss record > how our recent
  * opponents have actually performed against us (matchmaking pairs similar clans).
+ * `kind` names the source, so calibration can learn how reliable each one is.
  */
-function opponentClanModel(war) {
+function opponentClanModel(war, ours) {
     const p = war.opponentProfile;
-    const ours = ourWarLogSummary();
     const typical = ours ? {
         skill: skillFromStarRate(ours.concededRate, 0.9),
         draws: ours.concededRates.map(r => skillFromStarRate(r, 0.9)),
         text: `our last ${ours.wars} opponents took ${Math.round(ours.concededRate * 100)}% of the stars against us`
     } : null;
     // Spread around a point estimate: our past opponents' spread, re-centred.
-    const spread = (skill) => typical ? typical.draws.map(d => Math.max(0.3, Math.min(3, d - typical.skill + skill))) : [skill];
+    const spread = (skill) => typical ? typical.draws.map(d => clampSkill(d - typical.skill + skill)) : [skill];
     if (p?.recent?.wars >= 3) {
         const usage = Math.max(0.5, p.recent.attackUsage || 0.9);
         const skill = skillFromStarRate(p.recent.starRate, usage);
         return {
-            skill, usage,
+            kind: 'log', skill, usage,
             draws: p.recent.starRates?.length ? p.recent.starRates.map(r => skillFromStarRate(r, usage)) : spread(skill),
             source: `their last ${p.recent.wars} wars: ${Math.round(p.recent.starRate * 100)}% of stars won, ${Math.round(usage * 100)}% of attacks used`
         };
     }
+    // A private war log hides losses and ties (the API leaves them out), so a
+    // win count alone says nothing about how often they win.
     const total = (p?.warWins || 0) + (p?.warLosses || 0) + (p?.warTies || 0);
-    if (total >= 10) {
+    if (p?.warLosses != null && total >= 10) {
         // Shift the typical-opponent level by how their win rate compares with an even record.
         const wr = p.warWins / total;
         const base = typical?.skill ?? PRIOR_SKILL;
-        const skill = Math.max(0.5, Math.min(3, base + 0.6 * (wr - 0.5)));
-        return { skill, usage: 0.9, draws: spread(skill),
-            source: `their war log is private; ${typical ? typical.text : 'a league-average clan'}, adjusted for their ${p.warWins}W–${p.warLosses}L record (${Math.round(wr * 100)}% wins)` };
+        const skill = clampSkill(base + 0.6 * (wr - 0.5));
+        return { kind: 'record', skill, usage: 0.9, draws: spread(skill),
+            source: `${typical ? typical.text : 'a league-average clan'}, adjusted for their ${p.warWins}W–${p.warLosses}L record (${Math.round(wr * 100)}% wins)` };
     }
-    if (typical) return { skill: typical.skill, usage: 0.9, draws: typical.draws, source: `no opponent history yet; ${typical.text}` };
-    return { skill: PRIOR_SKILL, usage: 0.88, source: 'no opponent history available; using a league-average estimate' };
+    const why = p && !p.isWarLogPublic ? 'their war log is private' : 'no opponent history yet';
+    if (typical) return { kind: 'typical', skill: typical.skill, usage: 0.9, draws: typical.draws, source: `${why}; ${typical.text}` };
+    return { kind: 'none', skill: PRIOR_SKILL, usage: 0.88, draws: [PRIOR_SKILL], source: `${why}; using a league-average estimate` };
+}
+
+/* ---- Form: each clan's level for this war ---- */
+
+const normalize = (w) => { const s = w.reduce((a, b) => a + b, 0); return w.map(x => x / s); };
+const levelMean = (w) => w.reduce((s, x, i) => s + x * LEVELS[i], 0);
+
+/** Smoothed spread of a clan's level over its recent wars, shifted by a learned correction. */
+function formPrior(draws, offset) {
+    return normalize(LEVELS.map(L => draws.reduce((s, d) => {
+        const z = (L - clampSkill(d + offset)) / FORM_BANDWIDTH;
+        return s + Math.exp(-0.5 * z * z);
+    }, 0) / draws.length + 1e-4));
+}
+
+/** Re-weights each level by how likely the attacks already made in this war are at that level. */
+function formPosterior(prior, observed, skillAt) {
+    if (!observed.length) return prior;
+    const logw = LEVELS.map((L, i) => observed.reduce((ll, o) =>
+        // A small floor: even a top clan sometimes fails an "easy" attack.
+        ll + Math.log(0.95 * starDist(matchupSkill(skillAt(o, L), o.d))[o.stars] + 0.0125), Math.log(prior[i])));
+    const max = Math.max(...logw);
+    return normalize(logw.map(x => Math.exp(x - max)));
+}
+
+/* ---- Calibration: learning from past predictions ---- */
+
+const memo = new Map();
+const remember = (key, fn) => { if (!memo.has(key)) memo.set(key, fn()); return memo.get(key); };
+const dataKey = (allWars, warlog) => `${allWars.length}:${warlog.length}`;
+
+/** Uncalibrated pre-war prediction for a past war (what calibration is learned from). */
+function basePrewar(war, allWars, warlog) {
+    return remember(`base:${war.id}:${dataKey(allWars, warlog)}`, () =>
+        predictWar(warAt(war, 0), allWars, { warlog, sims: 800, calibrate: false, now: parseCoc(war.startTime).getTime() - 1 }));
+}
+
+/**
+ * Skill corrections learned from up to 20 earlier tracked wars: how far each
+ * side's actual stars landed from the pre-war projection, in skill terms,
+ * weighted toward recent wars and shrunk toward zero while evidence is thin.
+ * The opponent's correction is learned per source (public log, private log...),
+ * since each source misjudges clans in its own way.
+ */
+function calibrationFor(war, allWars, warlog, kind) {
+    return remember(`cal:${war.id}:${kind}:${dataKey(allWars, warlog)}`, () => {
+        const past = allWars
+            .filter(w => w.id !== war.id && w.startTime < war.startTime && warPhase(w) === 'ended' && (w.clan.members || []).length)
+            .sort((a, b) => b.startTime.localeCompare(a.startTime))
+            .slice(0, CALIBRATION_WARS);
+        const clip = (x) => Math.min(0.99, Math.max(0.2, x));
+        let usW = 0, usSum = 0, themW = 0, themSum = 0, themWars = 0;
+        past.forEach((w, j) => {
+            const p = basePrewar(w, allWars, warlog);
+            if (!p) return;
+            const weight = 0.85 ** j, max = w.teamSize * 3;
+            const offset = (actual, projected, usage) => skillFromStarRate(clip(actual / max), usage) - skillFromStarRate(clip(projected / max), usage);
+            usW += weight; usSum += weight * offset(w.clan.stars, p.us.mean, p.inputs.ourUsage);
+            if (p.inputs.theirKind === kind) {
+                themW += weight; themWars++;
+                themSum += weight * offset(w.opponent.stars, p.them.mean, p.inputs.theirUsage);
+            }
+        });
+        const shrunk = (sum, w) => Math.max(-0.5, Math.min(0.5, sum / (w + CALIBRATION_SHRINK)));
+        return { wars: past.length, us: shrunk(usSum, usW), them: shrunk(themSum, themW), themWars };
+    });
 }
 
 /**
  * Predicts the result of a war that hasn't ended.
- * Returns null for ended wars.
+ * Uses only what was known before the war began (earlier wars, war-log
+ * entries) plus this war's own attacks, so replaying a past war gives what the
+ * model would have said at the time. Returns null for ended wars.
+ * opts: { sims, now (ms), warlog, calibrate }
  */
-export function predictWar(war, allWars, { sims = 2000 } = {}) {
-    const phase = warPhase(war);
+export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog = store.history?.warlog || [], calibrate = true } = {}) {
+    const phase = warPhase(war, now);
     if (phase === 'ended' || phase === 'unconfirmed') return null;
     const apm = war.attacksPerMember || 2;
 
-    const ours = ourMemberModel(allWars);
-    const oppClan = opponentClanModel(war);
+    const prior = allWars.filter(w => w.id !== war.id && w.startTime < war.startTime);
+    const log = ourWarLogSummary(warlog.filter(e => e.endTime < war.startTime));
+    const ours = ourMemberModel(prior, log);
+    const oppClan = opponentClanModel(war, log);
+    const cal = calibrate ? calibrationFor(war, allWars, warlog, oppClan.kind) : null;
 
     const ourMembers = war.clan.members || [];
     const theirMembers = war.opponent.members || [];
     const thOf = new Map([...ourMembers, ...theirMembers].map(m => [m.tag, m.townhallLevel]));
+    const inWar = new Map([...ourMembers, ...theirMembers].map(m => [m.tag,
+        (m.attacks || []).map(a => ({ tag: m.tag, stars: a.stars, d: m.townhallLevel - (thOf.get(a.defenderTag) ?? m.townhallLevel) }))]));
+    // Attacks in this war refine each attacker's own skill.
+    const refine = (base, tag) => {
+        const atks = inWar.get(tag), n = atks.length;
+        return n ? clampSkill(base + (neutralStars(atks) - base) * n / (n + SHRINK)) : base;
+    };
 
-    // Per-member settings for a given clan level; opponents are refined by attacks already made in this war.
-    const theirAttackersFor = (base) => theirMembers.map(m => {
-        const atks = (m.attacks || []).map(a => ({ stars: a.stars, d: m.townhallLevel - (thOf.get(a.defenderTag) ?? m.townhallLevel) }));
-        const n = atks.length;
-        const skill = n ? (neutralStars(atks) * n + base * SHRINK) / (n + SHRINK) : base;
-        return { skill, th: m.townhallLevel, usage: oppClan.usage, remaining: apm - n, pos: m.mapPosition };
-    });
-    const ourAttackersFor = (base) => ourMembers.map(m => {
-        const model = ours.member(m.tag, base);
-        return { skill: model.skill, th: m.townhallLevel, usage: model.usage, remaining: apm - (m.attacks || []).length, pos: m.mapPosition };
-    });
+    // Form: recent wars give the prior; attacks in this war update it.
+    const ourPrior = formPrior(ours.draws, cal?.us ?? 0);
+    const theirPrior = formPrior(oppClan.draws || [oppClan.skill], cal?.them ?? 0);
+    const ourForm = formPosterior(ourPrior, ourMembers.flatMap(m => inWar.get(m.tag)), (o, L) => clampSkill(L + ours.relative(o.tag)));
+    const theirForm = formPosterior(theirPrior, theirMembers.flatMap(m => inWar.get(m.tag)), (o, L) => L);
+
+    // Usage: the chance an attack not made yet still gets made. Early on it is
+    // the side's usual rate; as battle day runs out it falls toward zero, and a
+    // side attacking slower or faster than usual is rated accordingly.
+    const start = parseCoc(war.startTime).getTime(), end = parseCoc(war.endTime).getTime();
+    const tau = phase === 'inWar' ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 0;
+    const curve = attackCurve(prior);
+    const g = curve(tau);
+    const usageFor = (list, usual) => {
+        const slots = list.length * apm, made = list.reduce((s, m) => s + (m.attacks || []).length, 0);
+        const expected = list.reduce((s, m) => s + usual(m), 0) / (list.length || 1);
+        const rate = Math.max(made / (slots || 1), Math.min(1, (made + expected * USAGE_EVIDENCE * slots) / (g * slots + USAGE_EVIDENCE * slots)));
+        const scale = expected ? rate / expected : 1;
+        return {
+            expected: rate,
+            slot(m) {
+                const u = Math.min(0.97, usual(m) * scale);
+                return u * (1 - g) / Math.max(1e-9, 1 - u * g);
+            }
+        };
+    };
+    const ourUse = usageFor(ourMembers, m => ours.usage(m.tag));
+    const theirUse = usageFor(theirMembers, () => oppClan.usage);
+
+    const ourAttackersFor = (L) => ourMembers.map(m => ({
+        skill: refine(clampSkill(L + ours.relative(m.tag)), m.tag), th: m.townhallLevel,
+        usage: ourUse.slot(m), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
+    }));
+    const theirAttackersFor = (L) => theirMembers.map(m => ({
+        skill: refine(L, m.tag), th: m.townhallLevel,
+        usage: theirUse.slot(m), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
+    }));
 
     // A base's best result so far is stored on the defender as bestOpponentAttack.
     const defendersOf = (list) => list.map(m => ({ th: m.townhallLevel, best: m.bestOpponentAttack?.stars ?? 0, bestDest: m.bestOpponentAttack?.destructionPercentage ?? 0 }));
     const ourBases = defendersOf(ourMembers), theirBases = defendersOf(theirMembers);
 
-    // Each simulation draws both clans' level from their recent wars (how good a day they have),
-    // which is what produces realistic numbers of perfect clears, draws and upsets.
-    const bucket = (x) => Math.round(x * 20) / 20;
+    // Each simulation draws both clans' level from their form, which is what
+    // produces realistic numbers of perfect clears, draws and upsets.
+    const cumulative = (w) => { let c = 0; return w.map(x => c += x); };
+    const ourCdf = cumulative(ourForm), theirCdf = cumulative(theirForm);
+    const pick = (cdf, u) => { let i = 0; while (i < cdf.length - 1 && u > cdf[i]) i++; return i; };
     const cache = new Map();
-    const side = (who, level) => {
-        const key = `${who}:${bucket(level)}`;
+    const side = (who, i) => {
+        const key = `${who}:${i}`;
         if (!cache.has(key)) cache.set(key, who === 'us'
-            ? makeSide(ourAttackersFor(bucket(level)), theirBases)
-            : makeSide(theirAttackersFor(bucket(level)), ourBases));
+            ? makeSide(ourAttackersFor(LEVELS[i]), theirBases)
+            : makeSide(theirAttackersFor(LEVELS[i]), ourBases));
         return cache.get(key);
     };
-    const ourDraws = ours.draws, theirDraws = oppClan.draws || [oppClan.skill];
 
-    const r = rng(hash(`${war.id}:${war.clan.attacks}:${war.opponent.attacks}`));
+    const r = rng(hash(`${war.id}:${war.clan.attacks}:${war.opponent.attacks}:${Math.round(tau * 48)}`));
     let win = 0, draw = 0;
     const usStars = [], themStars = [];
     let usDest = 0, themDest = 0;
     for (let i = 0; i < sims; i++) {
-        const [s1, d1] = side('us', ourDraws[Math.floor(r() * ourDraws.length)])(r);
-        const [s2, d2] = side('them', theirDraws[Math.floor(r() * theirDraws.length)])(r);
+        const [s1, d1] = side('us', pick(ourCdf, r()))(r);
+        const [s2, d2] = side('them', pick(theirCdf, r()))(r);
         usStars.push(s1); themStars.push(s2); usDest += d1; themDest += d2;
         if (s1 > s2 || (s1 === s2 && d1 - d2 > 0.005)) win++;
         else if (s1 === s2 && Math.abs(d1 - d2) <= 0.005) draw++;
     }
-    const ourAttackers = ourAttackersFor(ours.clanSkill), theirAttackers = theirAttackersFor(oppClan.skill);
+    const ourAttackers = ourAttackersFor(levelMean(ourForm)), theirAttackers = theirAttackersFor(levelMean(theirForm));
     const stat = (arr) => {
         const s = [...arr].sort((a, b) => a - b);
         return { mean: arr.reduce((a, b) => a + b, 0) / arr.length, lo: s[Math.floor(s.length * 0.1)], hi: s[Math.floor(s.length * 0.9)] };
@@ -312,15 +513,82 @@ export function predictWar(war, allWars, { sims = 2000 } = {}) {
     const outcome = pWin >= pLoss && pWin >= pDraw ? 'win' : pLoss >= pDraw ? 'loss' : 'draw';
 
     const avg = (list, k) => list.reduce((s, x) => s + x[k], 0) / (list.length || 1);
+    const madeBy = (list) => list.reduce((s, m) => s + (m.attacks || []).length, 0);
+    const toCome = (list) => list.reduce((s, x) => s + x.remaining * x.usage, 0);
     return {
         pWin, pDraw, pLoss, outcome,
         us: { ...stat(usStars), dest: usDest / sims },
         them: { ...stat(themStars), dest: themDest / sims },
         maxStars: war.teamSize * 3,
+        expectedAttacks: madeBy(ourMembers) + madeBy(theirMembers) + toCome(ourAttackers) + toCome(theirAttackers),
+        calibration: cal,
         inputs: {
-            ourSkill: avg(ourAttackers, 'skill'), ourUsage: avg(ourAttackers, 'usage'), ourAttacksTracked: ours.attackCount, ourSource: ours.source,
-            theirSkill: avg(theirAttackers, 'skill'), theirUsage: oppClan.usage, theirSource: oppClan.source,
-            ourAvgTh: avg(ourAttackers, 'th'), theirAvgTh: avg(theirAttackers, 'th')
+            ourSkill: avg(ourAttackers, 'skill'), ourUsage: ourUse.expected, ourAttacksTracked: ours.attackCount, ourSource: ours.source,
+            theirSkill: avg(theirAttackers, 'skill'), theirUsage: theirUse.expected, theirSource: oppClan.source, theirKind: oppClan.kind,
+            ourAvgTh: avg(ourAttackers, 'th'), theirAvgTh: avg(theirAttackers, 'th'),
+            // Form before and after this war's attacks, so the page can say what changed.
+            ourForm: { before: levelMean(ourPrior), now: levelMean(ourForm), attacks: madeBy(ourMembers) },
+            theirForm: { before: levelMean(theirPrior), now: levelMean(theirForm), attacks: madeBy(theirMembers) },
+            battleDayGone: tau, attackCurveWars: curve.wars
         }
     };
+}
+
+/** What the model said before battle day, using only what was known then. */
+export function prewarPrediction(war, allWars, { sims = 2000, warlog = store.history?.warlog || [] } = {}) {
+    return remember(`pre:${war.id}:${sims}:${dataKey(allWars, warlog)}`, () =>
+        predictWar(warAt(war, 0), allWars, { sims, warlog, now: parseCoc(war.startTime).getTime() - 1 }));
+}
+
+/**
+ * When the k-th attack (1-based) was made: from the hourly snapshots when we
+ * have them (attacks between two snapshots are spread evenly), otherwise
+ * estimated from the usual attack pace.
+ */
+function attackTime(war, orders, k, curve, expectedAttacks) {
+    const start = parseCoc(war.startTime).getTime(), end = parseCoc(war.endTime).getTime();
+    const snaps = (war.timeline || []).map(p => ({ t: Date.parse(p.at), order: p.order })).filter(p => p.t > start && p.t < end);
+    if (warPhase(war) === 'ended') snaps.push({ t: end, order: Infinity });
+    const order = orders[k - 1];
+    const i = snaps.findIndex(p => p.order >= order);
+    const estimate = start + curve.inverse(Math.min(0.97, k / Math.max(k, expectedAttacks))) * (end - start);
+    if (i < 0) return Math.max(estimate, snaps.length ? snaps[snaps.length - 1].t : start);
+    const prev = i > 0 ? snaps[i - 1] : { t: start, order: 0 };
+    const before = orders.filter(o => o <= prev.order).length, upto = orders.filter(o => o <= snaps[i].order).length;
+    // No snapshot before this one: the estimate is a better guess within the gap.
+    if (i === 0 && !war.timeline?.length) return estimate;
+    return prev.t + (snaps[i].t - prev.t) * (k - before) / Math.max(1, upto - before);
+}
+
+/**
+ * Win/draw/loss chances through a war: before battle, then after each attack
+ * (sampled down to `maxPoints` for long wars), replayed from the attack order.
+ * Ends with the live prediction, or the result once the war is over.
+ * Yields to the page between points; returns null if `cancelled()` turns true.
+ */
+export async function predictionTimeline(war, allWars, { sims = 400, maxPoints = 40, cancelled = () => false, warlog = store.history?.warlog || [] } = {}) {
+    const orders = attacksOf(war).map(a => a.order);
+    const total = orders.length;
+    const start = parseCoc(war.startTime).getTime();
+    const pre = prewarPrediction(war, allWars, { sims: 2000, warlog });
+    if (!pre) return null;
+    const points = [{ k: 0, t: start, p: pre }];
+    const curve = attackCurve(allWars.filter(w => w.id !== war.id && w.startTime < war.startTime));
+    const step = Math.max(1, Math.ceil(total / maxPoints));
+    for (let k = step; k < total; k += step) {
+        await new Promise(res => setTimeout(res, 0));
+        if (cancelled()) return null;
+        const t = attackTime(war, orders, k, curve, pre.expectedAttacks);
+        const p = predictWar(warAt(war, k), allWars, { sims, warlog, now: t });
+        if (p) points.push({ k, t, p });
+    }
+    await new Promise(res => setTimeout(res, 0));
+    if (cancelled()) return null;
+    const phase = warPhase(war);
+    if (phase === 'ended') points.push({ k: total, t: parseCoc(war.endTime).getTime(), result: warResult(war) });
+    else if (phase === 'inWar' && total) {
+        const p = predictWar(war, allWars, { sims: war.teamSize > 30 ? 1200 : 2000, warlog });
+        if (p) points.push({ k: total, t: Date.now(), p });
+    }
+    return points;
 }
