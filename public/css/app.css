@@ -217,6 +217,7 @@ table { border-collapse: collapse; }
 .dot.stale { background: var(--warn); }
 .dot.error { background: var(--bad); }
 .dot.live { animation: pulse 1.6s ease-in-out infinite; }
+.badge .dot { background: currentColor; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 .icon-btn {
