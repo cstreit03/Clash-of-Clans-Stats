@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+    <meta name="description" content="What the clan stats site stores, why, and who it is shared with.">
+    <title>Privacy Policy · Clan Stats</title>
+    <link rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23d9a21b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/%3E%3Cpath d="M9.5 6.5 6 3H3v3l3.5 3.5"/%3E%3C/svg%3E'>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="js/theme.js"></script>
+    <link rel="stylesheet" href="css/app.css">
+</head>
+<body class="legal-page">
+    <main id="main" class="legal">
+        <a class="back-link" href="/">Back to the dashboard</a>
+        <h1 class="page-title">Privacy Policy</h1>
+        <p class="page-sub">Last updated October 27, 2026</p>
+
+        <p>This site is a fan-made statistics dashboard for a Clash of Clans clan, run by members of the clan's leadership ("we", "us"). This policy explains what the site stores, why, how long it keeps it, and who else is involved. We keep as little as we can: there are no passwords, no email addresses, no ads and no analytics or tracking.</p>
+
+        <h2>Clan and player data from Clash of Clans</h2>
+        <p>Every hour (and every few minutes around the end of a war) the site reads public data from the official Clash of Clans API and stores it to show statistics and history. This is data that Supercell already makes public, for our clan, its members and the clans we play against in war:</p>
+        <ul>
+            <li>clan details: name, tag, level, war record, Clan Capital results</li>
+            <li>players: in-game name, player tag, Town Hall level, clan role, trophies and league, donations given and received, and when they joined or left our clan</li>
+            <li>wars and Clan War League: line-ups, attacks, stars and destruction</li>
+            <li>raid weekends: attacks and Capital Gold looted</li>
+        </ul>
+        <p>This data is shown publicly on the site, except war plans (below), and is kept for as long as the site runs so long-term statistics stay accurate.</p>
+
+        <h2>Accounts (Sign in with Discord)</h2>
+        <p>Signing in is optional; everything except war plans can be seen without an account. If you sign in, we store:</p>
+        <ul>
+            <li><b>From Discord:</b> your Discord user ID and username. We only ask Discord for the <code>identify</code> permission, so we never see your email address, servers or messages. Discord's access token is used once to look up your ID and is then discarded.</li>
+            <li><b>Your linked player:</b> the player tag and in-game name you link, and your current clan role, which we re-check with Clash of Clans (remembered for up to 5 minutes).</li>
+            <li><b>Sign-in sessions:</b> a record of each device you're signed in on (when it was created, last used and when it expires). The cookie value itself is stored only in a scrambled (hashed) form. Sessions end after 30 days without use, and after 90 days at most.</li>
+            <li><b>War plans you save:</b> your player tag and name are shown as the last person who saved a plan.</li>
+        </ul>
+        <p><b>Your in-game API token</b> (from Settings in Clash of Clans) is used once to prove that a player is yours. It is sent to Clash of Clans to check it and is never stored or logged.</p>
+
+        <h2>Security records</h2>
+        <p>To stop abuse, the site counts sign-in and verification attempts. These counters are keyed by a hashed form of your IP address range or of the player tag being tried, and are deleted within a few hours. Short-lived sign-in records (a random check value during Discord sign-in, and a one-time linking ticket) expire after 10 minutes.</p>
+
+        <h2>Cookies and browser storage</h2>
+        <ul>
+            <li><code>__Host-session</code>: keeps you signed in. Strictly necessary; only set if you sign in.</li>
+            <li>A short-lived cookie during Discord sign-in, to check that the sign-in you return from is the one you started. Deleted within 10 minutes.</li>
+            <li>Your browser's local storage keeps your light/dark theme choice and settings you change on reports (such as scoring weights and thresholds). These never leave your device.</li>
+        </ul>
+        <p>There are no advertising, analytics or third-party tracking cookies.</p>
+
+        <h2>Who else is involved</h2>
+        <ul>
+            <li><b>Cloudflare</b> hosts the site and its database. Like any web host it processes your IP address and request details to deliver pages and protect the site. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>.</li>
+            <li><b>Supercell</b> provides the Clash of Clans API. Our requests to it, including in-game token checks when you link a player, go through the <b>RoyaleAPI</b> proxy (<code>cocproxy.royaleapi.dev</code>), because Clash of Clans API keys only work from a fixed IP address and Cloudflare doesn't have one.</li>
+            <li><b>Discord</b> handles sign-in. See <a href="https://discord.com/privacy">Discord's privacy policy</a>.</li>
+            <li><b>cdnjs</b> (run by Cloudflare) serves the chart and export libraries, and <b>Google Fonts</b> serves the typeface. Your browser loads these directly, so they see your IP address. See <a href="https://policies.google.com/privacy">Google's privacy policy</a>.</li>
+        </ul>
+        <p>We don't sell or rent any data, and we don't share it with anyone else.</p>
+
+        <h2>Your choices</h2>
+        <ul>
+            <li><b>Sign out</b> or <b>sign out everywhere</b> from the account page at any time.</li>
+            <li><b>Unlink Discord</b> from the account page: this deletes the link between your Discord account and your player, and all your sign-in sessions.</li>
+            <li>To ask what we hold about you, or to have it removed, contact us (below). Game data that Supercell publishes about your player can still be seen in the game and through its API.</li>
+        </ul>
+
+        <h2>Children</h2>
+        <p>Signing in needs a Discord account, which Discord only allows for people aged 13 or over (older in some countries). The public pages show the same information that is visible in the game.</p>
+
+        <h2>Changes</h2>
+        <p>If we change what the site stores, we'll update this page and the date at the top.</p>
+
+        <h2>Contact</h2>
+        <p data-contact>Message a clan Leader or Co-Leader in game, or open an issue on the site's <a href="https://github.com/cstreit03/CoC-Stats/issues">GitHub page</a>.</p>
+
+        <p class="note legal-foot">This material is unofficial and is not endorsed by Supercell. For more information see <a href="https://supercell.com/en/fan-content-policy/">Supercell's Fan Content Policy</a>. · <a href="/terms">Terms of Service</a></p>
+    </main>
+</body>
+</html>

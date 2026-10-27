@@ -272,6 +272,7 @@ public/       Static dashboard (HTML, CSS, JS modules; no build step)
   js/views/   One module per page
   js/predict.js  War outcome simulation
   _headers    Security headers for the static files
+  privacy.html, terms.html  Privacy Policy and Terms of Service (/privacy, /terms)
 worker/       Cloudflare Worker: API, scheduled collector, D1 schema
   auth.js     Clan accounts: verification, sessions, current-role checks
 wrangler.toml Worker name, clan tag, cron schedule, D1 binding
