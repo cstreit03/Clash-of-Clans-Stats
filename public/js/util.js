@@ -4,6 +4,21 @@
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Transparent 1x1 GIF, used in place of an image URL that fails validation. */
+export const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+const ASSET_ORIGIN = 'https://api-assets.clashofclans.com/';
+
+/**
+ * Badge/icon URL from the Clash API, or a blank image when it is missing or not an
+ * https URL on the official asset host. Still pass the result through esc() in markup.
+ */
+export const assetUrl = (u) => typeof u === 'string' && u.startsWith(ASSET_ORIGIN) ? u : BLANK_IMG;
+
+/** decodeURIComponent that leaves the text as it is instead of throwing on a malformed % escape. */
+export function safeDecode(s) {
+    try { return decodeURIComponent(s); } catch { return s; }
+}
+
 export const thImg = (lv) => `assets/Town_Hall${lv || 1}.webp`;
 
 /** "Electro League 33" -> "Electro 33" (the column or label already says it's a league). */

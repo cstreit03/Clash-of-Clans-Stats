@@ -3,7 +3,7 @@
  * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard
  */
 import { store } from '../store.js';
-import { esc, fmtSeason, warPhase } from '../util.js';
+import { esc, assetUrl, fmtSeason, warPhase } from '../util.js';
 import { seg, bindToggle, select, bindSelect, exportButtons, noDataMessage, mountTable } from '../ui.js';
 import { cwlStandings, warHistory } from '../stats.js';
 import { bindExports, exportExcel, exportPdf } from '../export.js';
@@ -38,7 +38,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
     root.innerHTML = `
         <div class="page-head">
             <div><h1 class="page-title">Clan War League</h1>
-            <p class="page-sub">${fmtSeason(season.season)} · ${stateLabel}${rank ? ` · ${ordinal(rank)} of ${table.length}` : ''}</p></div>
+            <p class="page-sub">${fmtSeason(season.season)} · ${esc(stateLabel)}${rank ? ` · ${ordinal(rank)} of ${table.length}` : ''}</p></div>
             <div class="controls">
                 ${select('season', 'Season', seasons.map(s => ({ value: s.season, label: fmtSeason(s.season) })), season.season, { hideLabel: true })}
                 ${exportButtons()}
@@ -79,7 +79,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             </div>`;
         const columns = [
             { key: 'rank', label: '#', num: true, value: r => r.rank, sortable: false },
-            { key: 'name', label: 'Clan', value: r => r.name, render: r => `<div class="cell-player"><img src="${r.badgeUrls?.small}" alt=""><span class="${r.tag === ourTag ? 'strong' : ''}" title="${esc(r.name)}">${esc(r.name)}</span></div>` },
+            { key: 'name', label: 'Clan', value: r => r.name, render: r => `<div class="cell-player"><img src="${esc(assetUrl(r.badgeUrls?.small))}" alt=""><span class="${r.tag === ourTag ? 'strong' : ''}" title="${esc(r.name)}">${esc(r.name)}</span></div>` },
             { key: 'level', label: 'Level', num: true, value: r => r.clanLevel },
             { key: 'wld', label: 'W-L-D', num: true, value: r => r.win, render: r => `${r.win}-${r.loss}-${r.draw}`, exportValue: r => `${r.win}-${r.loss}-${r.draw}` },
             { key: 'stars', label: 'Stars', num: true, value: r => r.stars, render: r => `<b>${r.stars}</b>` },

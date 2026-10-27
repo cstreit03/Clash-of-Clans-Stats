@@ -1,7 +1,7 @@
 /**
  * War building blocks shared by Overview, Wars and War detail.
  */
-import { esc, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult } from '../util.js';
+import { esc, assetUrl, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult } from '../util.js';
 import { predictWar, prewarPrediction, predictionTimeline } from '../predict.js';
 import { chart, cssVar } from '../charts.js';
 import { store } from '../store.js';
@@ -41,7 +41,7 @@ export function warHero(war, { link = true, title = '', review = false } = {}) {
         </div>
         <div class="scoreboard">
             <div class="team">
-                <img src="${war.clan.badgeUrls?.small}" alt="">
+                <img src="${esc(assetUrl(war.clan.badgeUrls?.small))}" alt="">
                 <div class="min-w-0"><p class="team-name">${esc(war.clan.name)}</p><p class="team-sub">${war.clan.attacks || 0}/${total} attacks</p></div>
             </div>
             <div class="score">
@@ -50,7 +50,7 @@ export function warHero(war, { link = true, title = '', review = false } = {}) {
                 <p class="score-sub">${war.teamSize} v ${war.teamSize}</p>
             </div>
             <div class="team right">
-                <img src="${war.opponent.badgeUrls?.small}" alt="">
+                <img src="${esc(assetUrl(war.opponent.badgeUrls?.small))}" alt="">
                 <div class="min-w-0"><p class="team-name">${esc(war.opponent.name)}</p><p class="team-sub">${war.opponent.attacks || 0}/${total} attacks</p></div>
             </div>
         </div>
@@ -237,7 +237,7 @@ export function warRow(e) {
     const opp = e.opponent?.name ? esc(e.opponent.name) : (e.kind === 'cwl' ? 'CWL season total' : 'Unknown');
     const status = e.phase === 'preparation' || e.phase === 'inWar' ? phaseBadge(e.phase) : resultBadge(e.result) || (e.phase === 'unconfirmed' ? '<span class="badge warn">Unconfirmed</span>' : '');
     const inner = `
-        <img class="th-sm" src="${e.opponent?.badgeUrls?.small || ''}" alt="" ${e.opponent?.badgeUrls?.small ? '' : 'style="visibility:hidden"'}>
+        <img class="th-sm" src="${esc(assetUrl(e.opponent?.badgeUrls?.small))}" alt="" ${e.opponent?.badgeUrls?.small ? '' : 'style="visibility:hidden"'}>
         <div class="li-main">
             <p class="li-title">${opp}</p>
             <p class="li-sub">${date} · ${e.teamSize} v ${e.teamSize}${e.kind === 'cwl' ? (e.id ? ` · CWL${e.round ? ` R${e.round}` : ''}` : ' · all 7 rounds') : ''}</p>

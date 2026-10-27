@@ -2,7 +2,7 @@
  * Overview: headline numbers, the current war, recent results and the clan profile.
  */
 import { store, members } from '../store.js';
-import { esc, num, signed, warPhase, fmtDay, leagueName } from '../util.js';
+import { esc, assetUrl, num, signed, warPhase, fmtDay, leagueName } from '../util.js';
 import { kpi, noDataMessage } from '../ui.js';
 import { warHistory, record, membershipDelta } from '../stats.js';
 import { chart, lineConfig, cssVar } from '../charts.js';
@@ -51,7 +51,7 @@ export function render(root) {
                 <section class="card span-2" aria-labelledby="about-h">
                     <h2 class="card-title" id="about-h" style="margin-bottom:10px">About ${esc(c.name)}</h2>
                     <p class="desc">${esc(c.description || '')}</p>
-                    <div class="labels" style="margin-top:12px">${(c.labels || []).map(l => `<span class="badge"><img src="${l.iconUrls?.small}" alt="">${esc(l.name)}</span>`).join('')}</div>
+                    <div class="labels" style="margin-top:12px">${(c.labels || []).map(l => `<span class="badge"><img src="${esc(assetUrl(l.iconUrls?.small))}" alt="">${esc(l.name)}</span>`).join('')}</div>
                     <dl class="dl" style="margin-top:16px">
                         <div><dt>Location</dt><dd>${esc(c.location?.name || '—')}</dd></div>
                         <div><dt>Language</dt><dd>${esc(c.chatLanguage?.name || '—')}</dd></div>

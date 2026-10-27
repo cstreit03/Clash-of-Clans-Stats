@@ -20,7 +20,7 @@ export function planCardHtml(war) {
     </section>`;
 }
 
-const rulesText = (r) => `First attack on your own base. Anyone may attack a base its assigned attacker hasn't hit once ${r.openHoursLeft} hours or fewer are left. A base its attacker hit without three stars can be cleaned up${r.cleanupSecondAttackOnly ? ' with a second attack' : ''}. Anything else is a violation.`;
+const rulesText = (r) => `First attack on your own base. Anyone may attack a base its assigned attacker hasn't hit once ${esc(r.openHoursLeft)} hours or fewer are left. A base its attacker hit without three stars can be cleaned up${r.cleanupSecondAttackOnly ? ' with a second attack' : ''}. Anything else is a violation.`;
 
 export function mountPlanCard(root, war) {
     const card = root.querySelector('[data-plan-card]');
@@ -96,7 +96,7 @@ export function mountPlanCard(root, war) {
                     ${editing ? `<div class="controls">
                             ${seg('planStrategy', 'Strategy', [{ value: 'mirror', label: 'Mirror' }, { value: 'custom', label: 'Custom' }], draft.strategy)}
                             <label class="field"><span>Open to anyone with hours left</span>
-                                <input class="input input-num" type="number" min="0" max="24" step="0.5" data-rule="openHoursLeft" value="${draft.rules.openHoursLeft}"></label>
+                                <input class="input input-num" type="number" min="0" max="24" step="0.5" data-rule="openHoursLeft" value="${esc(draft.rules.openHoursLeft)}"></label>
                             <label class="check"><input type="checkbox" class="check-input" data-rule="cleanupSecondAttackOnly" ${draft.rules.cleanupSecondAttackOnly ? 'checked' : ''}>Clean-up with second attacks only</label>
                         </div>
                         <p class="note">${draft.strategy === 'mirror'

@@ -1,33 +1,26 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-pip-wheel-metadata/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
+# Secrets and local configuration (the *.example templates are committed)
+.env*
+!.env.example
+.dev.vars*
+!.dev.vars.example
+*.pem
+*.key
 
-# Virtual environments
-.venv
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Wrangler (local D1 state, build output)
+.wrangler/
+
+# Claude Code (worktrees, local settings)
+.claude/
 
 # IDE
 .vscode/
@@ -40,19 +33,6 @@ MANIFEST
 .DS_Store
 Thumbs.db
 
-# Environment
-.env
-.env.local
-
-# Node (if used)
-node_modules/
-npm-debug.log
-yarn-error.log
-
 # Misc
 .cache/
 *.log
-
-# Wrangler
-.wrangler/
-.dev.vars

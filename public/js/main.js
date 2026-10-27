@@ -3,7 +3,7 @@
  * Routes are hash-based (#/wars/war_2026...) so the static site needs no server routing.
  */
 import { store, loadAll, collectError } from './store.js';
-import { icons, timeAgo, prefs, esc, roleNames } from './util.js';
+import { icons, timeAgo, prefs, esc, roleNames, assetUrl, safeDecode } from './util.js';
 import { destroyCharts } from './charts.js';
 import * as overview from './views/overview.js';
 import * as members from './views/members.js';
@@ -25,7 +25,7 @@ const NAV = [
 ];
 
 function route() {
-    const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+    const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(safeDecode);
     const [section = '', a, b] = parts;
     switch (section) {
         case 'members': return a ? { view: player, section, params: { tag: `#${a}` } } : { view: members, section };
@@ -72,7 +72,7 @@ function renderHeader() {
         document.getElementById('clanName').textContent = c.name;
         document.getElementById('clanSub').textContent = `${c.tag} · Level ${c.clanLevel} · ${(c.memberList || []).length} members`;
         const badge = document.getElementById('clanBadge');
-        badge.src = c.badgeUrls?.small || badge.src;
+        badge.src = assetUrl(c.badgeUrls?.small);
         badge.alt = '';
     }
     updateFreshness();

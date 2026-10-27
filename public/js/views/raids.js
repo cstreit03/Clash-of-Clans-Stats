@@ -3,7 +3,7 @@
  * Route: #/raids or #/raids/<startTime>
  */
 import { store, members } from '../store.js';
-import { esc, num, thImg, parseCoc, fmtDate } from '../util.js';
+import { esc, assetUrl, num, thImg, parseCoc, fmtDate } from '../util.js';
 import { seg, bindToggle, select, bindSelect, kpi, mountTable, tableData, exportButtons, noDataMessage } from '../ui.js';
 import { exportExcel, exportPdf, bindExports } from '../export.js';
 
@@ -66,7 +66,7 @@ export function render(root, { start }) {
     ];
     const clanCols = (who) => [
         { key: 'n', label: '#', num: true, value: r => r.n },
-        { key: 'clan', label: who, value: r => r.clan, render: r => `<div class="cell-player">${r.badge ? `<img src="${r.badge}" alt="">` : ''}<span class="strong" title="${esc(r.clan)}">${esc(r.clan)}</span></div>` },
+        { key: 'clan', label: who, value: r => r.clan, render: r => `<div class="cell-player">${r.badge ? `<img src="${esc(assetUrl(r.badge))}" alt="">` : ''}<span class="strong" title="${esc(r.clan)}">${esc(r.clan)}</span></div>` },
         { key: 'level', label: 'Capital level', num: true, value: r => r.level },
         { key: 'attacks', label: 'Attacks', num: true, value: r => r.attacks },
         { key: 'destroyed', label: 'Districts destroyed', num: true, value: r => r.destroyed, render: r => `${r.destroyed}/${r.districts}${r.done ? ' <span class="badge win">Cleared</span>' : ''}`, exportValue: r => `${r.destroyed}/${r.districts}` }

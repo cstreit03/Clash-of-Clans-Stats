@@ -28,12 +28,22 @@ export const byPos = (list) => [...list].sort((a, b) => a.mapPosition - b.mapPos
 export const planApplies = (war) => war.kind !== 'cwl' && (war.attacksPerMember || 2) === 2;
 
 /** A stored plan (or none) with the clan's default rules filled in. */
+/** Stored rules may hold anything: hours become a number in 0-24, the clean-up flag a boolean. */
+function cleanRules(r) {
+    const hours = r.openHoursLeft == null || r.openHoursLeft === '' ? NaN : Number(r.openHoursLeft);
+    return {
+        ...r,
+        openHoursLeft: Number.isFinite(hours) ? Math.min(24, Math.max(0, hours)) : DEFAULT_RULES.openHoursLeft,
+        cleanupSecondAttackOnly: r.cleanupSecondAttackOnly === true || r.cleanupSecondAttackOnly === 'true'
+    };
+}
+
 export function effectivePlan(stored, defaults) {
     return {
         strategy: stored?.strategy === 'custom' ? 'custom' : 'mirror',
         optedOut: [...(stored?.optedOut || [])],
         assignments: Object.fromEntries(Object.entries(stored?.assignments || {}).map(([k, v]) => [k, [...v]])),
-        rules: { ...DEFAULT_RULES, ...(defaults?.rules || {}), ...(stored?.rules || {}) },
+        rules: cleanRules({ ...DEFAULT_RULES, ...(defaults?.rules || {}), ...(stored?.rules || {}) }),
         saved: !!stored,
         updatedAt: stored?.updatedAt || null
     };

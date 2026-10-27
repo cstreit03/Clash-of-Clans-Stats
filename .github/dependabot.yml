@@ -1,0 +1,15 @@
+# Weekly update PRs for the npm dev tooling (wrangler). Security updates are
+# raised as soon as an advisory is published, independent of this schedule.
+# The CDN scripts (Chart.js, xlsx, jsPDF) are pinned by URL and SRI hash in
+# public/index.html, public/js/export.js and public/_headers; update them by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-dev:
+        patterns:
+          - "*"

@@ -408,7 +408,7 @@ const REPORTS = [
                     <div class="stack" style="gap:12px">
                         <p class="note">A member is listed for missing at least this many attacks in ended wars they were in the line-up for, or for donating or receiving fewer troops than these amounts. Donations are summed from daily roster snapshots (a season reset counts as a fresh start) and the limits are scaled to the days counted, which is shorter for members who joined during the range. 0 turns a signal off. Saved in this browser.</p>
                         <div class="weights">${signals.map(k => `<label>${esc(thresholdLabels[k])}
-                            <input class="input input-num" type="number" min="0" step="1" inputmode="numeric" data-threshold="${k}" value="${limits[k]}"></label>`).join('')}</div>
+                            <input class="input input-num" type="number" min="0" step="1" inputmode="numeric" data-threshold="${k}" value="${esc(Number(limits[k]) || 0)}"></label>`).join('')}</div>
                         <div><button type="button" class="btn" data-reset-thresholds>Reset to defaults</button></div>
                     </div>
                 </details>
@@ -573,7 +573,7 @@ const REPORTS = [
                 options: { scales: { x: { grid: { display: false } }, y: { ticks: { callback: v => v >= 1000 ? `${Math.round(v / 1000)}k` : v } } } }
             });
             const wkCols = [
-                { key: 'date', label: 'Weekend', value: r => r.startTime, render: r => `<a class="player-link" href="#/raids/${r.startTime}">${fmtDate(parseCoc(r.startTime))}</a>`, exportValue: r => cocDay(r.startTime) },
+                { key: 'date', label: 'Weekend', value: r => r.startTime, render: r => `<a class="player-link" href="#/raids/${encodeURIComponent(r.startTime)}">${fmtDate(parseCoc(r.startTime))}</a>`, exportValue: r => cocDay(r.startTime) },
                 { key: 'gold', label: 'Capital gold', num: true, value: r => r.capitalTotalLoot, render: r => num(r.capitalTotalLoot) },
                 { key: 'raiders', label: 'Raiders', num: true, value: r => (r.members || []).length },
                 { key: 'attacks', label: 'Attacks', num: true, value: r => r.totalAttacks },
@@ -608,7 +608,7 @@ const REPORTS = [
                     <div class="list">${th.map(([lv, n]) => `<div class="list-item"><img class="th-sm" src="${thImg(lv)}" alt=""><span style="width:52px;font-weight:600">TH${lv}</span>
                         <div class="bar-track" style="flex:1" role="img" aria-label="${n} members"><div class="bar-fill" style="width:${n / max * 100}%"></div></div><b style="width:28px;text-align:right">${n}</b></div>`).join('')}</div></section>
                 <div class="stack">
-                    <section class="card"><div class="card-head"><h2 class="card-title">Roles</h2></div><div class="list">${roles.map(([r, n]) => `<div class="list-item"><span class="li-main">${roleNames[r] || r}</span><b>${n}</b></div>`).join('')}</div></section>
+                    <section class="card"><div class="card-head"><h2 class="card-title">Roles</h2></div><div class="list">${roles.map(([r, n]) => `<div class="list-item"><span class="li-main">${esc(roleNames[r] || r)}</span><b>${n}</b></div>`).join('')}</div></section>
                     <section class="card"><div class="card-head"><h2 class="card-title">Leagues</h2></div><div class="list">${leagues.map(([l, n]) => `<div class="list-item"><span class="li-main">${esc(l)}</span><b>${n}</b></div>`).join('')}</div></section>
                 </div></div>`;
             const header = ['Player', 'Tag', 'Role', 'Town Hall', 'XP', 'League', 'Trophies', 'Donated', 'Received'];

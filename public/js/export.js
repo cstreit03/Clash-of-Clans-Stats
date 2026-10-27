@@ -2,18 +2,23 @@
  * Excel and PDF export. Libraries load on first use so normal page loads stay light.
  */
 
+// Exact CDN files with Subresource Integrity hashes (sha384 of the file; keep the
+// URLs in sync with the script-src list in public/_headers).
 const LIBS = {
-    xlsx: ['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'],
+    xlsx: [['https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw']],
     pdf: [
-        'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-        'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'
+        ['https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk'],
+        ['https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js', 'sha384-fCAW/rDWORTbQXSiB7mOg0QtQ5c+r0f544y6XoKjuVva0nMBlCpNUjiFeG5iMdS3']
     ]
 };
 const loaded = {};
 
-function loadScript(src) {
+function loadScript([src, integrity]) {
     return new Promise((resolve, reject) => {
         const s = document.createElement('script');
+        s.integrity = integrity;
+        s.crossOrigin = 'anonymous';
+        s.referrerPolicy = 'no-referrer';
         s.src = src;
         s.onload = resolve;
         s.onerror = () => reject(new Error(`Could not load ${src}`));
@@ -22,7 +27,9 @@ function loadScript(src) {
 }
 
 async function ensure(lib) {
-    loaded[lib] ??= LIBS[lib].reduce((p, src) => p.then(() => loadScript(src)), Promise.resolve());
+    // A failed load (offline, or an integrity mismatch) is retried on the next click.
+    loaded[lib] ??= LIBS[lib].reduce((p, file) => p.then(() => loadScript(file)), Promise.resolve())
+        .catch(e => { delete loaded[lib]; throw e; });
     return loaded[lib];
 }
 

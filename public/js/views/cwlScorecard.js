@@ -18,7 +18,7 @@ export function scorecardHtml() {
             <div class="stack" style="gap:12px">
                 <p class="note">Each attack scores: stars × points + destruction × points + three-star bonus + TH levels attacked up × points. A missed attack (war ended, attack unused) adds the missed-attack value. Defense adds points per star conceded on the member's own base. Changes are saved in this browser and carried into the Excel export.</p>
                 <div class="weights">${Object.keys(defaultWeights).map(k => `<label>${esc(weightLabels[k])}
-                    <input class="input input-num" type="number" step="0.01" data-weight="${k}" value="${w[k] ?? defaultWeights[k]}"></label>`).join('')}</div>
+                    <input class="input input-num" type="number" step="0.01" data-weight="${k}" value="${esc(Number(w[k] ?? defaultWeights[k]) || 0)}"></label>`).join('')}</div>
                 <div><button type="button" class="btn" data-reset-weights>Reset to defaults</button></div>
             </div>
         </details>
