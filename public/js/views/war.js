@@ -12,7 +12,7 @@ import { planCardHtml, mountPlanCard } from './warPlanCard.js';
 const state = { side: 'us', filter: 'all', sort: 'pos', q: '' };
 
 function attackCell(a, targets, apm, attackerTh) {
-    if (!a) return `<div class="atk empty">No attack</div>`;
+    if (!a) return `<div class="atk atk-none">No attack</div>`;
     const t = targets.get(a.defenderTag);
     const diff = t ? t.townhallLevel - attackerTh : 0;
     const color = a.stars === 3 ? 'var(--chart-good)' : a.stars === 2 ? 'var(--warn)' : a.stars === 1 ? 'var(--chart-bad)' : 'var(--chart-neutral)';
