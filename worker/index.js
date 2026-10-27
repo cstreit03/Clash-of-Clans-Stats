@@ -4,7 +4,7 @@
  * - Serves JSON from D1 under /api/*
  * - Collects fresh data from the Clash of Clans API on the hourly cron
  */
-import { collect } from './collect.js';
+import { collect, warDeadlineSoon } from './collect.js';
 import { ensureSchema } from './schema.js';
 import { getMeta, setMeta } from './store.js';
 import * as api from './api.js';
@@ -86,9 +86,14 @@ export default {
         return env.ASSETS.fetch(req);
     },
 
+    // Fires every 5 minutes: the full collection on the hour, otherwise a
+    // war-only refresh when a war is near a deadline, else nothing.
     async scheduled(event, env, ctx) {
-        ctx.waitUntil(ensureSchema(env.DB)
-            .then(() => collect(env))
-            .then(r => console.log('collect', JSON.stringify(r.steps))));
+        ctx.waitUntil(ensureSchema(env.DB).then(async () => {
+            const at = new Date(event.scheduledTime);
+            const r = at.getUTCMinutes() < 5 ? await collect(env)
+                : await warDeadlineSoon(env.DB, at) ? await collect(env, { warOnly: true }) : null;
+            if (r) console.log('collect', JSON.stringify(r.steps));
+        }));
     }
 };

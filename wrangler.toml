@@ -10,9 +10,10 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*"]
 
-# Hourly data collection.
+# Every 5 minutes: the full collection runs on the hour; other runs only
+# refresh a war near its end (no API calls otherwise).
 [triggers]
-crons = ["0 * * * *"]
+crons = ["*/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

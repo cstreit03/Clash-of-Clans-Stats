@@ -2,7 +2,7 @@
 
 A dashboard for tracking a Clash of Clans clan: wars with live win/draw/loss predictions, Clan War League with a member scorecard, raid weekends, roster history and exportable reports. Works on phones and desktops, in light and dark mode.
 
-It runs entirely on Cloudflare's free tier. A Worker serves the dashboard, pulls fresh data from the Clash of Clans API every hour, and stores the history in a D1 (SQLite) database. There are no GitHub Actions and no data committed to the repo.
+It runs entirely on Cloudflare's free tier. A Worker serves the dashboard, pulls fresh data from the Clash of Clans API every hour (every 5 minutes around the end of a war), and stores the history in a D1 (SQLite) database. There are no GitHub Actions and no data committed to the repo.
 
 Live example: https://clash.kenaz.dev
 
@@ -103,7 +103,7 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 
 ```
 Cloudflare Worker (worker/)
- ├─ Cron trigger, hourly ─► Clash of Clans API (via RoyaleAPI proxy) ─► D1 database
+ ├─ Cron trigger, 5 min  ─► Clash of Clans API (via RoyaleAPI proxy) ─► D1 database
  ├─ /api/*                ─► JSON from D1 for the dashboard
  └─ everything else       ─► static dashboard (public/)
 ```
@@ -115,9 +115,11 @@ Each hourly run stores:
 - the latest raid weekends
 - the public war log, which is also used to finalise wars whose last snapshot was taken before they ended
 
+**Around war deadlines** the cron runs every 5 minutes. On the hour it does the full collection above; the other runs check the database (no API calls) and only refresh our wars when one is in its last 30 minutes, the 15 minutes after it ends, or the 10 minutes before its bases open to anyone under the war plan's hours-left rule. The API only shows a finished war until the clan starts its next search, so this is what captures the final attacks. CWL wars and raid weekends stay available after they end, so they don't need it.
+
 The API gives each attack an order but no time, so the hourly runs during battle day also record how many attacks had been made by then. The violations report uses this to tell whether an attack came before or after a base opened to anyone; when the hour can't settle it (or a war was tracked before this was recorded) the attack shows as **can't tell** rather than a guess.
 
-Only the hourly job talks to the Clash of Clans API. The reload buttons on the dashboard just re-read the latest collected data.
+Only the scheduled job talks to the Clash of Clans API. The reload buttons on the dashboard just re-read the latest collected data.
 
 Setup is zero-config on the database side: `wrangler deploy` creates the D1 database, and the Worker creates its tables on first use. On a brand-new deployment the Worker also runs a first collection as soon as the site is opened, retrying every 5 minutes until it succeeds, so you don't have to wait for the top of the hour.
 
@@ -162,7 +164,7 @@ Open the site. The header shows when data was last collected, and turns red with
 | `accessDenied` / `Invalid authorization` | Allow IP `45.79.218.79` on your API key, or check the token |
 | `notFound` on the clan | Check `CLAN_TAG` in `wrangler.toml` |
 
-To change how often data is collected, edit `crons` in `wrangler.toml`.
+To change how often data is collected, edit `crons` in `wrangler.toml` (the full collection runs on the hour; the deadline windows are in `warDeadlineSoon` in `worker/collect.js`).
 
 ## Local development
 ```bash
@@ -195,6 +197,6 @@ curl "http://localhost:8787/__scheduled"   # run the hourly job once
 public/       Static dashboard (HTML, CSS, JS modules; no build step)
   js/views/   One module per page
   js/predict.js  War outcome simulation
-worker/       Cloudflare Worker: API, hourly collector, D1 schema
+worker/       Cloudflare Worker: API, scheduled collector, D1 schema
 wrangler.toml Worker name, clan tag, cron schedule, D1 binding
 ```

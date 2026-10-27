@@ -1,14 +1,16 @@
 /**
  * Data collection: runs on the hourly cron (and once on a brand-new database).
  * Each step is independent so one failing endpoint doesn't block the rest.
+ * Between hourly runs, `warOnly` runs refresh just the wars around their
+ * deadlines (see warDeadlineSoon), so a war's final attacks aren't lost.
  */
 import { CocApi, encodeTag, parseCocDate } from './coc.js';
 import { storeClan, storeWar, storeRaid, setMeta } from './store.js';
 import { clanWarProfile } from './opponent.js';
 
-export async function collect(env) {
+export async function collect(env, { warOnly = false } = {}) {
     const db = env.DB;
-    const report = { startedAt: new Date().toISOString(), steps: {} };
+    const report = { startedAt: new Date().toISOString(), steps: {}, ...(warOnly ? { warOnly } : {}) };
 
     // Configuration problems are recorded too, so /api/status shows why nothing loads.
     let api;
@@ -30,7 +32,7 @@ export async function collect(env) {
     };
 
     let clan = null;
-    await step('clan', async () => {
+    if (!warOnly) await step('clan', async () => {
         clan = await api.get(`/clans/${tag}`);
         if (!clan) throw new Error('clan not found');
         await storeClan(db, clan);
@@ -51,6 +53,10 @@ export async function collect(env) {
         return war.state;
     });
 
+    report.finishedAt = new Date().toISOString();
+    // Quick runs keep their own record so the dashboard's status reflects the full hourly run.
+    if (warOnly) { await setMeta(db, 'last_war_refresh', report); return report; }
+
     await step('raids', async () => {
         const data = await api.get(`/clans/${tag}/capitalraidseasons?limit=2`);
         for (const raid of data?.items || []) await storeRaid(db, raid);
@@ -65,6 +71,30 @@ export async function collect(env) {
     await setMeta(db, 'last_collect', report);
     if (clan) await setMeta(db, 'last_success', report.finishedAt);
     return report;
+}
+
+/**
+ * Whether one of our wars is near a deadline at `now`, worth a refresh
+ * between hourly runs (the cron fires every 5 minutes; this check needs no
+ * API call):
+ * - its last 30 minutes and the 15 after it ends: /currentwar only shows a
+ *   finished war until the next search starts, so this catches the final attacks
+ * - the 10 minutes before targets open to anyone (the war plan's hours-left
+ *   rule), so the violations report knows which attacks came before it
+ */
+export async function warDeadlineSoon(db, now = new Date()) {
+    const { results } = await db.prepare(`SELECT w.end_time, p.data AS plan FROM wars w
+        LEFT JOIN war_plans p ON p.war_id = w.id WHERE w.ours = 1 AND w.state IN ('preparation', 'inWar')`).all();
+    if (!results.length) return false;
+    const defaults = await db.prepare("SELECT value FROM meta WHERE key = 'war_plan_defaults'").first();
+    const hoursOf = (json) => { try { return JSON.parse(json || 'null')?.rules?.openHoursLeft; } catch { return null; } };
+    const MIN = 60_000, t = now.getTime();
+    return results.some(r => {
+        const end = parseCocDate(r.end_time)?.getTime();
+        if (!end) return false;
+        const open = end - Number(hoursOf(r.plan) ?? hoursOf(defaults?.value) ?? 8) * 3600_000;
+        return (t >= end - 30 * MIN && t <= end + 15 * MIN) || (t >= open - 10 * MIN && t <= open);
+    });
 }
 
 async function collectCwl(api, db, clanTag, tag) {
