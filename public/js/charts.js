@@ -23,13 +23,44 @@ function applyDefaults() {
     C.defaults.interaction = { mode: 'index', intersect: false };
 }
 
+// Same file and SRI hash as the <script> in index.html (keep in sync with it and public/_headers).
+const CHART_JS = ['https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js', 'sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD'];
+let loading = null;
+
+/**
+ * Chart.js normally arrives with the page; if that download failed or is
+ * still running (a flaky phone connection), fetch it again rather than
+ * leaving charts blank until a refresh.
+ */
+function chartLib() {
+    if (window.Chart) return Promise.resolve(window.Chart);
+    loading ??= new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.integrity = CHART_JS[1];
+        s.crossOrigin = 'anonymous';
+        s.referrerPolicy = 'no-referrer';
+        s.src = CHART_JS[0];
+        s.onload = () => window.Chart ? resolve(window.Chart) : reject(new Error('Chart.js missing'));
+        s.onerror = () => reject(new Error('Could not load Chart.js'));
+        document.head.appendChild(s);
+    }).catch(e => { loading = null; throw e; });
+    return loading;
+}
+
+/** Draws a chart now, or as soon as Chart.js is available (skipped if the canvas left the page). */
 export function chart(canvas, config) {
-    if (!canvas || !window.Chart) return null;
-    applyDefaults();
-    window.Chart.getChart(canvas)?.destroy();
-    const c = new window.Chart(canvas, config);
-    live.add(c);
-    return c;
+    if (!canvas) return;
+    const draw = () => {
+        if (!canvas.isConnected) return;
+        applyDefaults();
+        window.Chart.getChart(canvas)?.destroy();
+        live.add(new window.Chart(canvas, config));
+    };
+    if (window.Chart) return draw();
+    chartLib().then(draw).catch(e => {
+        console.error(e);
+        if (canvas.isConnected) canvas.replaceWith(Object.assign(document.createElement('p'), { className: 'note', textContent: 'The chart couldn’t load. Check your connection and reload the page.' }));
+    });
 }
 
 export function destroyCharts() {

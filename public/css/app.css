@@ -448,7 +448,20 @@ a.list-item:hover .li-title { color: var(--accent); }
 .prob-legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; margin-top: 8px; font-size: 13px; color: var(--text-2); }
 .prob-legend b { font-weight: 700; color: var(--text); }
 .prob-bar.thin { height: 6px; margin-top: 6px; }
+.prob-bar .hit { box-shadow: inset 0 0 0 2px var(--text); }
 .prewar { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.prewar .prob-head { margin-bottom: 0; }
+.prob-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 8px; min-height: 24px; }
+.prob-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.prob-pct { margin-left: 4px; font-weight: 500; color: var(--muted); }
+.prob-label { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.prob-stats { margin-top: 8px; font-size: 13px; color: var(--text-2); }
+.prewar .prob-stats { margin-top: 0; text-align: right; }
+.prob-stats b { font-weight: 700; color: var(--text); }
+.prob-head .badge { flex: none; }
+.prob-legend .hit { font-weight: 600; color: var(--text); }
+.prob-legend svg { display: inline-block; margin-left: 4px; vertical-align: -1px; color: var(--good); }
+.badge svg { flex: none; }
 .prob-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 
 .war-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); text-decoration: none; min-height: 74px; }

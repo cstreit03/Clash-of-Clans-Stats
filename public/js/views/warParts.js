@@ -2,7 +2,7 @@
  * War building blocks shared by Overview, Wars and War detail.
  */
 import { esc, assetUrl, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult } from '../util.js';
-import { predictWar, prewarPrediction, predictionTimeline } from '../predict.js';
+import { predictWar, prewarPrediction, predictionTimeline, yieldToPage } from '../predict.js';
 import { chart, cssVar } from '../charts.js';
 import { store } from '../store.js';
 
@@ -71,12 +71,17 @@ export function fillPredictions(root, { detailed = false } = {}) {
         for (const slot of slots) {
             const war = store.wars.find(w => w.id === slot.dataset.prediction);
             if (!war || !slot.isConnected) continue;
-            const phase = warPhase(war);
-            const live = phase === 'ended' ? null : predictWar(war, store.wars, { sims: war.teamSize > 30 ? 1200 : 2000 });
-            const pre = phase === 'inWar' || phase === 'ended' ? prewarPrediction(war, store.wars) : null;
-            if (!live && !pre) { slot.innerHTML = ''; continue; }
-            slot.innerHTML = live ? predictionHtml(live, war, detailed, pre) : reviewHtml(pre, war, detailed);
-            if (detailed && phase !== 'preparation') drawTimeline(slot, war);
+            try {
+                const phase = warPhase(war);
+                const live = phase === 'ended' ? null : predictWar(war, store.wars, { sims: war.teamSize > 30 ? 1200 : 2000 });
+                const pre = phase === 'inWar' || phase === 'ended' ? prewarPrediction(war, store.wars) : null;
+                if (!live && !pre) { slot.innerHTML = ''; continue; }
+                slot.innerHTML = live ? predictionHtml(live, war, detailed, pre) : reviewHtml(pre, war, detailed);
+                if (detailed && phase !== 'preparation') drawTimeline(slot, war);
+            } catch (e) {
+                console.error('Prediction failed', e);
+                slot.innerHTML = '<p class="note">The prediction couldn\u2019t be worked out for this war.</p>';
+            }
         }
     }, 30);
 }
@@ -84,34 +89,48 @@ export function fillPredictions(root, { detailed = false } = {}) {
 const pc = (x) => `${Math.round(x * 100)}%`;
 const verdicts = { win: 'Likely win', loss: 'Likely loss', draw: 'Likely draw' };
 
-function probBar(p, thin = false) {
-    return `<div class="prob-bar${thin ? ' thin' : ''}" role="img" aria-label="Win ${pc(p.pWin)}, draw ${pc(p.pDraw)}, loss ${pc(p.pLoss)}">
-            ${p.pWin > 0.005 ? `<span class="w" style="width:${p.pWin * 100}%"></span>` : ''}
-            ${p.pDraw > 0.005 ? `<span class="d" style="width:${p.pDraw * 100}%"></span>` : ''}
-            ${p.pLoss > 0.005 ? `<span class="l" style="width:${p.pLoss * 100}%"></span>` : ''}
+const CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const outcomes = [['win', 'pWin', 'w', 'Win', '--chart-good'], ['draw', 'pDraw', 'd', 'Draw', '--chart-neutral'], ['loss', 'pLoss', 'l', 'Loss', '--chart-bad']];
+
+/** Win/draw/loss bar; `result` outlines the segment that actually happened. */
+function probBar(p, { thin = false, result = null } = {}) {
+    const label = outcomes.map(([k, f, , name]) => `${name} ${pc(p[f])}`).join(', ') + (result ? `; result: ${resultLabel[result].toLowerCase()}` : '');
+    return `<div class="prob-bar${thin ? ' thin' : ''}" role="img" aria-label="${label}">
+            ${outcomes.map(([k, f, cls]) => p[f] > 0.005 ? `<span class="${cls}${k === result ? ' hit' : ''}" style="width:${p[f] * 100}%"></span>` : '').join('')}
         </div>`;
 }
 
-/** "Before battle: Win 45% · Draw 42% · Loss 13%" with a thin bar. */
+/** Legend under a bar; the actual result gets a check mark. */
+function probLegend(p, result = null) {
+    return `<div class="prob-legend" aria-hidden="true">
+            ${outcomes.map(([k, f, , name, color]) => `<span class="${k === result ? 'hit' : ''}"><i style="background:var(${color})"></i>${name} <b>${pc(p[f])}</b>${k === result ? CHECK : ''}</span>`).join('')}
+        </div>`;
+}
+
+/** "Likely draw  74%" on the left, optional badge on the right. */
+function probHead(p, right = '') {
+    return `<div class="prob-head">
+            <p class="prob-title">${verdicts[p.outcome]} <span class="prob-pct">${pc(Math.max(p.pWin, p.pDraw, p.pLoss))}</span></p>
+            ${right}
+        </div>`;
+}
+
+const stars = (a, b) => `<b>${a}–${b}</b>`;
+
+/** The pre-war chances under a live prediction, kept small. */
 function prewarLine(pre) {
     return `<div class="prewar">
-            <p class="note"><b>Before battle:</b> Win ${pc(pre.pWin)} · Draw ${pc(pre.pDraw)} · Loss ${pc(pre.pLoss)} · projected ${Math.round(pre.us.mean)}–${Math.round(pre.them.mean)}</p>
-            ${probBar(pre, true)}
+            <div class="prob-head"><p class="prob-label">Before battle</p><p class="prob-stats">${resultLabel[pre.outcome]} ${pc(Math.max(pre.pWin, pre.pDraw, pre.pLoss))} · projected ${stars(Math.round(pre.us.mean), Math.round(pre.them.mean))}</p></div>
+            ${probBar(pre, { thin: true })}
         </div>`;
 }
 
 export function predictionHtml(p, war, detailed, pre = null) {
     const phase = warPhase(war);
-    return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <p class="card-title" style="font-size:15px">${verdicts[p.outcome]} <span class="muted" style="color:var(--muted);font-weight:500">· ${pc(Math.max(p.pWin, p.pDraw, p.pLoss))}</span></p>
-            <p class="note">Projected ${Math.round(p.us.mean)}–${Math.round(p.them.mean)} stars</p>
-        </div>
+    return `${probHead(p)}
         ${probBar(p)}
-        <div class="prob-legend" aria-hidden="true">
-            <span><i style="background:var(--chart-good)"></i>Win <b>${pc(p.pWin)}</b></span>
-            <span><i style="background:var(--chart-neutral)"></i>Draw <b>${pc(p.pDraw)}</b></span>
-            <span><i style="background:var(--chart-bad)"></i>Loss <b>${pc(p.pLoss)}</b></span>
-        </div>
+        ${probLegend(p)}
+        <p class="prob-stats">Projected ${stars(Math.round(p.us.mean), Math.round(p.them.mean))} stars</p>
         ${pre && phase === 'inWar' ? prewarLine(pre) : ''}
         ${detailed ? `<div data-timeline></div>${explainHtml(p, war)}` : ''}`;
 }
@@ -119,19 +138,15 @@ export function predictionHtml(p, war, detailed, pre = null) {
 /** Ended war: what we predicted before battle day against what happened. */
 function reviewHtml(pre, war, detailed) {
     const result = warResult(war);
-    const chance = { win: pre.pWin, draw: pre.pDraw, loss: pre.pLoss }[result];
     const called = pre.outcome === result;
-    return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
-            <p class="card-title" style="font-size:15px">Before battle: ${verdicts[pre.outcome].toLowerCase()} <span class="muted" style="color:var(--muted);font-weight:500">· ${pc(Math.max(pre.pWin, pre.pDraw, pre.pLoss))}</span></p>
-            <p class="note">Projected ${Math.round(pre.us.mean)}–${Math.round(pre.them.mean)}, finished ${war.clan.stars}–${war.opponent.stars}</p>
-        </div>
-        ${probBar(pre)}
-        <div class="prob-legend" aria-hidden="true">
-            <span><i style="background:var(--chart-good)"></i>Win <b>${pc(pre.pWin)}</b></span>
-            <span><i style="background:var(--chart-neutral)"></i>Draw <b>${pc(pre.pDraw)}</b></span>
-            <span><i style="background:var(--chart-bad)"></i>Loss <b>${pc(pre.pLoss)}</b></span>
-        </div>
-        <p class="note" style="margin-top:8px">${called ? `Called it: the ${resultLabel[result].toLowerCase()} was the most likely result.` : `The ${resultLabel[result].toLowerCase()} was given ${pc(chance)} before battle.`}</p>
+    const badge = called
+        ? `<span class="badge win" title="The result was the most likely one before battle">${CHECK}Called it</span>`
+        : '<span class="badge warn" title="The result was not the most likely one before battle">Upset</span>';
+    return `<p class="prob-label">Before battle</p>
+        ${probHead(pre, badge)}
+        ${probBar(pre, { result })}
+        ${probLegend(pre, result)}
+        <p class="prob-stats">Projected ${stars(Math.round(pre.us.mean), Math.round(pre.them.mean))} · Final ${stars(war.clan.stars, war.opponent.stars)}</p>
         ${detailed ? `<div data-timeline></div>${explainHtml(pre, war)}` : ''}`;
 }
 
@@ -168,13 +183,24 @@ function explainHtml(p, war) {
         </details>`;
 }
 
+/** Replays already worked out this visit, by war and number of attacks. */
+const timelines = new Map();
+
 /** Charts win/draw/loss chances through the war (computed in the background). */
 function drawTimeline(slot, war) {
     const box = slot.querySelector('[data-timeline]');
     if (!box) return;
-    box.innerHTML = '<p class="note" style="margin-top:12px">Replaying the war attack by attack…</p>';
-    predictionTimeline(war, store.wars, { cancelled: () => !box.isConnected }).then(points => {
-        if (!points || !box.isConnected) return;
+    const key = `${war.id}:${(war.clan.attacks || 0) + (war.opponent.attacks || 0)}:${warPhase(war)}`;
+    box.innerHTML = '<p class="note" style="margin-top:12px" aria-live="polite">Replaying the war attack by attack… <span data-progress></span></p>';
+    const progress = box.querySelector('[data-progress]');
+    // A replay keeps running if you leave the page, so coming back shows it straight away.
+    const run = timelines.get(key) || predictionTimeline(war, store.wars, {
+        onProgress: (f) => { if (progress.isConnected) progress.textContent = `${Math.round(f * 100)}%`; }
+    });
+    timelines.set(key, run);
+    run.then(points => {
+        if (!points) { timelines.delete(key); return; }
+        if (!box.isConnected) return;
         const ended = points[points.length - 1].result;
         const series = points.filter(x => x.p);
         if (series.length < 2) { box.innerHTML = ''; return; }
@@ -205,6 +231,10 @@ function drawTimeline(slot, war) {
                 } } }
             }
         });
+    }).catch(e => {
+        console.error('War replay failed', e);
+        timelines.delete(key);
+        if (box.isConnected) box.innerHTML = '<p class="note" style="margin-top:12px">The replay couldn\u2019t be worked out. Reload the page to try again.</p>';
     });
 }
 
@@ -213,7 +243,7 @@ export async function predictionRecord(wars, { limit = 10, cancelled = () => fal
     const list = wars.filter(w => warPhase(w) === 'ended').sort((a, b) => b.startTime.localeCompare(a.startTime)).slice(0, limit);
     const out = [];
     for (const war of list) {
-        await new Promise(res => setTimeout(res, 0));
+        await yieldToPage();
         if (cancelled()) return null;
         const pre = prewarPrediction(war, store.wars);
         if (pre) out.push({ war, pre, result: warResult(war) });

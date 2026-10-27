@@ -561,12 +561,25 @@ function attackTime(war, orders, k, curve, expectedAttacks) {
 }
 
 /**
+ * Lets the page paint and respond between steps of a long calculation.
+ * A message channel isn't slowed down the way timers are in background tabs,
+ * so a replay started before switching tabs or apps still finishes.
+ */
+export function yieldToPage() {
+    return new Promise(res => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => res();
+        ch.port2.postMessage(0);
+    });
+}
+
+/**
  * Win/draw/loss chances through a war: before battle, then after each attack
  * (sampled down to `maxPoints` for long wars), replayed from the attack order.
  * Ends with the live prediction, or the result once the war is over.
  * Yields to the page between points; returns null if `cancelled()` turns true.
  */
-export async function predictionTimeline(war, allWars, { sims = 400, maxPoints = 40, cancelled = () => false, warlog = store.history?.warlog || [] } = {}) {
+export async function predictionTimeline(war, allWars, { sims = 400, maxPoints = 40, cancelled = () => false, onProgress = () => {}, warlog = store.history?.warlog || [] } = {}) {
     const orders = attacksOf(war).map(a => a.order);
     const total = orders.length;
     const start = parseCoc(war.startTime).getTime();
@@ -576,13 +589,14 @@ export async function predictionTimeline(war, allWars, { sims = 400, maxPoints =
     const curve = attackCurve(allWars.filter(w => w.id !== war.id && w.startTime < war.startTime));
     const step = Math.max(1, Math.ceil(total / maxPoints));
     for (let k = step; k < total; k += step) {
-        await new Promise(res => setTimeout(res, 0));
+        onProgress(k / total);
+        await yieldToPage();
         if (cancelled()) return null;
         const t = attackTime(war, orders, k, curve, pre.expectedAttacks);
         const p = predictWar(warAt(war, k), allWars, { sims, warlog, now: t });
         if (p) points.push({ k, t, p });
     }
-    await new Promise(res => setTimeout(res, 0));
+    await yieldToPage();
     if (cancelled()) return null;
     const phase = warPhase(war);
     if (phase === 'ended') points.push({ k: total, t: parseCoc(war.endTime).getTime(), result: warResult(war) });
