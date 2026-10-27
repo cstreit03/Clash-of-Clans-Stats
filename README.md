@@ -23,12 +23,14 @@ Each tracked war opens a breakdown: scoreboard, prediction (with how it was calc
 ![War detail](demo-images/war-detail.png)
 
 #### War plan
-Regular wars (two attacks each) have a **war plan** on the war page, shared by the whole clan. By default it's **mirror**: everyone's target is the enemy base at their own map position. Leaders and Co-Leaders (signed in) can:
+Regular wars (two attacks each) have a **war plan** on the war page, shared inside the clan. Plans are **private to clan members**: you need to be signed in (see [Clan accounts](#accounts-security-model)) with a player who is in the clan right now to see them (everyone else sees "Sign in as a clan member to see war plans"; the rest of the war page stays public). By default it's **mirror**: everyone's target is the enemy base at their own map position. Leaders and Co-Leaders (signed in) can:
 - mark members who are **opted out** of the war, and pick who takes their base (a member can end up with more than one), or press **Shift targets** to move everyone below them up one, with the leftover bottom bases going to the bottom members
 - switch to **custom** and set the attacker for every enemy base
-- set the rules: how many hours before the end a base opens to anyone (8 by default), and whether clean-up is limited to second attacks; **Use these rules by default** saves them for wars without their own plan
+- set the rules: how many hours before the end a base opens to anyone (8 by default), and whether clean-up is limited to second attacks; **Use these rules by default** saves them for wars that haven't ended and have no plan of their own
 
-The rules checked: your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. Everyone can see the plan; **Check violations** opens the report below for that war.
+The rules checked: your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
+
+The card shows who saved the plan and when. If two people edit at once, the second save is refused ("Someone else saved this plan") and offers to load the latest version, so nobody overwrites a plan they haven't seen. Once a war has ended its plan is part of the record: only the **Leader** can still change it, and a war that ended without a saved plan keeps the default rules it was played under, so changing the defaults later doesn't rewrite past violation reports.
 
 #### How the prediction works
 Every remaining attack is simulated 2,000 times (1,200 for wars bigger than 30 v 30):
@@ -65,7 +67,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 |---|---|
 | Member war performance | Attacks used/missed, usage %, stars, avg stars, 3-star rate, avg destruction, TH targeted, stars conceded. Filter by time range, war type, current/former members |
 | Clan war statistics | Record and win rate, star rate, wins/losses/draws by month, stars won per war, every war result |
-| War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out |
+| War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out. Clan members only (signed in) |
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
 | Donations | Donated, received, net and ratio for any snapshot date |
@@ -131,7 +133,13 @@ The API gives each attack an order but no time, so the hourly runs during battle
 
 The dashboard's data comes only from the scheduled job; the reload buttons just re-read the latest collected data. The only other calls to the Clash of Clans API are for [clan accounts](#accounts-security-model): checking a player's API token, and looking up a signed-in player's current role.
 
-Setup is zero-config on the database side: `wrangler deploy` creates the D1 database, and the Worker creates its tables on first use. On a brand-new deployment the Worker also runs a first collection as soon as the site is opened, retrying every 5 minutes until it succeeds, so you don't have to wait for the top of the hour.
+Setup is zero-config on the database side: `wrangler deploy` creates the D1 database, and the Worker creates its tables on first use. On a brand-new deployment the Worker also runs a first collection as soon as the site is opened, retrying every 5 minutes until it succeeds, so you don't have to wait for the top of the hour. Collections never overlap: each run takes a lease in the database first (a run that dies frees it after 10 minutes).
+
+**Staying inside the free tier.** Page loads are cheap on purpose (D1 allows 5 million rows read a day, and a request gets 10 ms of CPU):
+- the public data endpoints are cached at Cloudflare's edge until the next collection, so repeat visits don't touch the database at all (the cache key is the URL plus the time of the last collection; nothing that depends on who is signed in is cached)
+- membership history (joins, departures, join dates) is worked out once per collection and stored ready to serve, instead of being recomputed from every daily roster on each request
+- wars are sent as stored, without decoding and re-encoding them; for other clans' CWL wars only the scores are kept
+- donation history covers at most the last 400 days per request
 
 ## Setup
 
@@ -163,16 +171,16 @@ npm run deploy
 ```
 
 ### 4. Custom domain (optional)
-Open the Worker > **Settings > Domains & Routes > Add > Custom domain** (e.g. `clash.example.com`). The domain's DNS must be on Cloudflare.
+Open the Worker > **Settings > Domains & Routes > Add > Custom domain** (e.g. `clash.example.com`). The domain's DNS must be on Cloudflare. The API's edge cache needs a custom domain (Cloudflare's Cache API has no effect on `workers.dev`), so use one if the site gets a lot of visits.
 
 ### Checking it works
-Open the site. The header shows when data was last collected, and turns red with **Update failed** if collection is failing; hover over it (or open `/api/status`) to see the error:
+Open the site. The header shows when data was last collected, and turns red with **Update failed** if collection is failing; hover over it (or open `/api/status`) to see the error. `/api/status` only gives a short reason (for API errors, the status code and the Clash of Clans `reason`, such as `CoC API 403 (accessDenied.invalidIp)`); the full message is in the Worker's logs:
 
 | Error | Fix |
 |---|---|
 | `COC_API_TOKEN secret is not set` | Add the secret under **Settings > Variables and Secrets** (not Build) |
-| `accessDenied` / `Invalid authorization` | Allow IP `45.79.218.79` on your API key, or check the token |
-| `notFound` on the clan | Check `CLAN_TAG` in `wrangler.toml` |
+| `accessDenied` / `accessDenied.invalidIp` | Allow IP `45.79.218.79` on your API key, or check the token |
+| `clan not found` | Check `CLAN_TAG` in `wrangler.toml` |
 
 To change how often data is collected, edit `crons` in `wrangler.toml` (the full collection runs on the hour; the deadline windows are in `warDeadlineSoon` in `worker/collect.js`).
 
@@ -226,17 +234,17 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `GET /api/clan` | Latest clan profile with roster |
 | `GET /api/members?date=YYYY-MM-DD` | Roster on a given day |
 | `GET /api/members/dates` | Days with roster snapshots |
-| `GET /api/wars` | Every tracked war (regular + CWL) |
-| `GET /api/cwl` | CWL seasons with group and all wars |
+| `GET /api/wars` | Every tracked war of ours (regular + CWL) |
+| `GET /api/cwl` | CWL seasons: the group and the other clans' wars (scores only, for the standings). Our own CWL wars are in `/api/wars` (`kind: "cwl"`, same `season`) |
 | `GET /api/raids` | Raid Weekends |
-| `GET /api/history` | Daily clan counters, joins/leaves, war log |
+| `GET /api/history` | Daily clan counters, joins/leaves, join dates, war log (built by each collection) |
 | `GET /api/players/:tag` | One member's daily history |
-| `GET /api/donations?from=YYYY-MM-DD` | Every member's daily donated/received counters from that day on (all days if omitted) |
-| `GET /api/status` | Result of the last collection |
-| `GET /api/war-plans` | All saved war plans by war id, plus the clan's default rules |
-| `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules |
-| `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly } }`. Signed-in Leaders and Co-Leaders only; every tag must be in that war, each enemy base can be assigned once |
-| `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only |
+| `GET /api/donations?from=YYYY-MM-DD` | Every member's daily donated/received counters from that day on. At most the last 400 days: an earlier or missing `from` is moved up, and the response's `from` says which day it starts on |
+| `GET /api/status` | The last collection: start/finish times and each step's `ok` or `error: <short reason>` |
+| `GET /api/war-plans` | All saved war plans by war id, plus the clan's default rules. Signed-in clan members only (`401` signed out, `403` not in the clan) |
+| `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules. Signed-in clan members only |
+| `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly }, expectedUpdatedAt }`. Signed-in Leaders and Co-Leaders only, and only the Leader once the war has ended; every tag must be in that war, each enemy base can be assigned once. `expectedUpdatedAt` is the `updatedAt` of the plan you loaded (`null` if there was none); if someone saved since, the answer is `409`. Returns the plan with `updatedAt` and `updatedBy: { tag, name }` |
+| `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only. Wars that have already ended keep the rules they had |
 | `GET /api/auth/me` | `{ user: { tag, name, role } }` for the signed-in user (current role), or `{ user: null }`. Never cached |
 | `POST /api/auth/verify` | `{ tag, token }` (in-game API token) → `{ ticket, tag, name, role, hasAccount, expiresIn }` |
 | `POST /api/auth/register` | `{ ticket, email, password }` → creates the account and signs in |
@@ -244,7 +252,7 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `POST /api/auth/logout` | Ends this session |
 | `POST /api/auth/reset` | `{ ticket, password }` → new password, signs out all other sessions, signs in |
 
-`POST` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Errors are `{ error, field? }` with a 4xx status.
+`POST` and `PUT` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Bodies are limited to 4 KB for the account endpoints and 16 KB for war plans. Errors are `{ error, field? }` with a 4xx status; unexpected failures are a plain `500 { "error": "Something went wrong." }` (details only in the Worker's logs). War-plan responses are `Cache-Control: private, no-store`; the public data endpoints are cached for a minute in the browser and at the edge until the next collection.
 
 ## Project layout
 ```

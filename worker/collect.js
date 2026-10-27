@@ -3,23 +3,45 @@
  * Each step is independent so one failing endpoint doesn't block the rest.
  * Between hourly runs, `warOnly` runs refresh just the wars around their
  * deadlines (see warDeadlineSoon), so a war's final attacks aren't lost.
+ *
+ * Runs never overlap: each one takes the `collect_lease` in meta first (see
+ * tryLease) and skips when another run holds it, so the read-modify-write in
+ * carryOver can't race.
  */
 import { CocApi, encodeTag, parseCocDate, isoDay } from './coc.js';
-import { storeClan, storeWar, storeRaid, setMeta } from './store.js';
+import { storeClan, storeWar, storeRaid, setMeta, getMeta, tryLease, trimCwlWar, trimCwlGroup } from './store.js';
 import { clanWarProfile } from './opponent.js';
 import { invalidateRoleCache } from './auth.js';
+import { rebuildHistory, publicReason } from './api.js';
+import { freezeEndedWars } from './plans.js';
 
-export async function collect(env, { warOnly = false } = {}) {
+/** A run that was killed (never released its lease) blocks others for at most this long. */
+export const COLLECT_LEASE_MS = 10 * 60_000;
+
+export async function collect(env, { warOnly = false, bootstrap = false } = {}) {
     const db = env.DB;
-    const report = { startedAt: new Date().toISOString(), steps: {}, ...(warOnly ? { warOnly } : {}) };
+    const lease = await tryLease(db, 'collect_lease', COLLECT_LEASE_MS);
+    if (!lease) return { skipped: 'another collection is running', steps: {} };
+    try {
+        return await run(env, { warOnly, bootstrap });
+    } finally {
+        await lease.release().catch(e => console.error('lease release', e?.message));
+    }
+}
 
-    // Configuration problems are recorded too, so /api/status shows why nothing loads.
+async function run(env, { warOnly, bootstrap }) {
+    const db = env.DB;
+    const report = { startedAt: new Date().toISOString(), steps: {}, ...(warOnly ? { warOnly } : {}), ...(bootstrap ? { bootstrap } : {}) };
+
+    // Configuration problems are recorded too, so /api/status shows why nothing loads
+    // (as a short, safe reason; the full message only goes to the Worker logs).
     let api;
     try {
         if (!env.CLAN_TAG || env.CLAN_TAG.includes('REPLACE')) throw new Error('CLAN_TAG is not set in wrangler.toml');
         api = new CocApi(env);
     } catch (e) {
-        report.error = e.message;
+        console.error('collect config', e.message);
+        report.error = publicReason(e.message);
         report.finishedAt = new Date().toISOString();
         await setMeta(db, 'last_collect', report);
         return report;
@@ -29,7 +51,7 @@ export async function collect(env, { warOnly = false } = {}) {
 
     const step = async (name, fn) => {
         try { report.steps[name] = (await fn()) ?? 'ok'; }
-        catch (e) { report.steps[name] = `error: ${e.message}`; console.error(name, e); }
+        catch (e) { report.steps[name] = `error: ${publicReason(e?.message)}`; console.error(name, e?.message); }
     };
 
     let clan = null;
@@ -43,9 +65,13 @@ export async function collect(env, { warOnly = false } = {}) {
         return `${(clan.memberList || []).length} members`;
     });
 
+    // One-off: older deployments stored other clans' CWL wars whole.
+    if (!warOnly) await step('cwlTrim', () => trimStoredCwl(db));
+
     // CWL first, so the regular-war step can recognise a CWL war in /currentwar.
     await step('cwl', () => collectCwl(api, db, clanTag, tag));
 
+    let warEnded = false;
     await step('currentWar', async () => {
         const war = await api.get(`/clans/${tag}/currentwar`);
         if (!war || war.state === 'notInWar') return 'not in war';
@@ -54,12 +80,18 @@ export async function collect(env, { warOnly = false } = {}) {
         if (isCwl) return 'cwl war (stored by cwl step)';
         await carryOver(api, db, `war_${war.startTime}`, war, war.opponent?.tag);
         await storeWar(db, war, { kind: 'regular', clanTag });
+        warEnded = war.state === 'warEnded';
         return war.state;
     });
 
-    report.finishedAt = new Date().toISOString();
-    // Quick runs keep their own record so the dashboard's status reflects the full hourly run.
-    if (warOnly) { await setMeta(db, 'last_war_refresh', report); return report; }
+    if (warOnly) {
+        if (warEnded) await step('freezePlans', async () => `${await freezeEndedWars(db)} frozen`);
+        report.finishedAt = new Date().toISOString();
+        // Quick runs keep their own record so the dashboard's status reflects the full hourly run.
+        await setMeta(db, 'last_war_refresh', report);
+        await setMeta(db, 'data_version', report.finishedAt);
+        return report;
+    }
 
     await step('raids', async () => {
         const data = await api.get(`/clans/${tag}/capitalraidseasons?limit=2`);
@@ -71,10 +103,32 @@ export async function collect(env, { warOnly = false } = {}) {
         await step('warlog', () => collectWarLog(api, db, tag));
     }
 
+    // Wars that ended (seen live or finalised from the war log) keep the rules they were played under.
+    await step('freezePlans', async () => `${await freezeEndedWars(db)} frozen`);
+    await step('history', async () => { await rebuildHistory(db); });
+
     report.finishedAt = new Date().toISOString();
     await setMeta(db, 'last_collect', report);
     if (clan) await setMeta(db, 'last_success', report.finishedAt);
+    // Last write: cached API responses are keyed by it, so they refresh only once everything is stored.
+    await setMeta(db, 'data_version', report.finishedAt);
     return report;
+}
+
+/** Trims other clans' CWL wars and the groups' member lists stored before trimming existed (runs once). */
+async function trimStoredCwl(db) {
+    if (await getMeta(db, 'cwl_trimmed')) return 'done';
+    const wars = (await db.prepare("SELECT id, data FROM wars WHERE kind = 'cwl' AND ours = 0").all()).results;
+    const groups = (await db.prepare('SELECT season, data FROM cwl_groups').all()).results;
+    const stmts = [];
+    for (const w of wars) {
+        const war = JSON.parse(w.data);
+        if (!war.trimmed) stmts.push(db.prepare('UPDATE wars SET data = ? WHERE id = ?').bind(JSON.stringify(trimCwlWar(war)), w.id));
+    }
+    for (const g of groups) stmts.push(db.prepare('UPDATE cwl_groups SET data = ? WHERE season = ?').bind(JSON.stringify(trimCwlGroup(JSON.parse(g.data))), g.season));
+    for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+    await setMeta(db, 'cwl_trimmed', true);
+    return `${stmts.length} rows trimmed`;
 }
 
 /**
@@ -106,7 +160,7 @@ async function collectCwl(api, db, clanTag, tag) {
     if (!group || !group.season) return 'no active CWL';
 
     await db.prepare('INSERT OR REPLACE INTO cwl_groups (season, state, data, updated_at) VALUES (?, ?, ?, ?)')
-        .bind(group.season, group.state, JSON.stringify(group), new Date().toISOString()).run();
+        .bind(group.season, group.state, JSON.stringify(trimCwlGroup(group)), new Date().toISOString()).run();
 
     // Finished wars never change; only re-fetch wars that may still move.
     const { results } = await db.prepare('SELECT id, state FROM wars WHERE season = ?').bind(group.season).all();

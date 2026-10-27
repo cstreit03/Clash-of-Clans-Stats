@@ -6,15 +6,27 @@
  */
 import { collect, warDeadlineSoon } from './collect.js';
 import { ensureSchema } from './schema.js';
-import { getMeta, setMeta } from './store.js';
+import { setMeta, tryLease } from './store.js';
 import * as api from './api.js';
 import * as plans from './plans.js';
 import { requireRole, handleAuth, cleanupAuth } from './auth.js';
 
-const json = (body, status = 200, maxAge = 60) => new Response(JSON.stringify(body), {
+/** Public data: browsers revalidate after a minute; the edge cache keeps it until the next collection. */
+const PUBLIC_CACHE = 'public, max-age=60';
+const EDGE_TTL = 3600;
+/** Anything that depends on who is signed in. */
+const PRIVATE_HEADERS = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
+
+const MEMBER_ROLES = ['leader', 'coLeader', 'admin', 'member'];
+const EDITOR_ROLES = ['leader', 'coLeader'];
+
+const bodyText = (body) => body instanceof api.RawJson ? body.text : JSON.stringify(body);
+
+const json = (body, status = 200, headers = { 'Cache-Control': 'no-store' }) => new Response(bodyText(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${maxAge}` }
+    headers: { 'Content-Type': 'application/json', ...headers }
 });
+const privateJson = (body, status = 200) => json(body, status, PRIVATE_HEADERS);
 
 /**
  * Added to every /api response (static files get theirs from public/_headers).
@@ -37,7 +49,66 @@ function withSecurityHeaders(res) {
     return out;
 }
 
-async function handleApi(req, env, url) {
+/** Errors whose message is meant for the user (validation, 401/403 from requireRole, 409, ...). */
+const isClientError = (e) => Number.isInteger(e?.status) && e.status >= 400 && e.status < 600;
+
+class BadRequest extends Error {
+    constructor(message) { super(message); this.status = 400; }
+}
+
+/** decodeURIComponent for a path segment; a malformed escape is the client's mistake (400), not ours. */
+function decodeParam(s) {
+    try { return decodeURIComponent(s); }
+    catch { throw new BadRequest('Malformed URL.'); }
+}
+
+/**
+ * Public, cookie-independent GET routes: path -> { key, load }. `key` lists
+ * the only inputs the response depends on (the edge cache key).
+ */
+function publicRoute(path, url, db) {
+    const q = (k) => url.searchParams.get(k) || '';
+    switch (path) {
+        case 'clan': return { key: '', load: () => api.getClan(db) };
+        case 'members': return { key: `date=${/^\d{4}-\d{2}-\d{2}$/.test(q('date')) ? q('date') : ''}`, load: () => api.getMembers(db, q('date')) };
+        case 'members/dates': return { key: '', load: () => api.getMemberDates(db) };
+        case 'wars': return { key: '', load: () => api.getWars(db) };
+        case 'raids': return { key: '', load: () => api.getRaids(db) };
+        case 'cwl': return { key: '', load: () => api.getCwl(db) };
+        case 'history': return { key: '', load: () => api.getHistory(db) };
+        case 'donations': return { key: `from=${api.donationsSince(q('from'))}`, load: () => api.getDonations(db, q('from')) };
+    }
+    if (path.startsWith('players/')) {
+        const tag = decodeParam(path.slice('players/'.length));
+        return { key: `tag=${encodeURIComponent(tag)}`, load: () => api.getPlayer(db, tag) };
+    }
+    return null;
+}
+
+/**
+ * Serves a public route through the Workers cache (caches.default), keyed by
+ * the route, its inputs and the data version (bumped at the end of every
+ * collection), so repeat page loads don't touch D1 until new data lands. The
+ * key never includes cookies: these responses are the same for everyone.
+ */
+async function cachedPublic(url, path, route, version, ctx) {
+    const cache = typeof caches !== 'undefined' ? caches.default : null;
+    const key = new Request(`${url.origin}/__edge/api/${path}?${route.key}&v=${encodeURIComponent(version)}`);
+    if (cache) {
+        const hit = await cache.match(key).catch(() => null);
+        if (hit) {
+            return new Response(hit.body, { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': PUBLIC_CACHE, 'X-Edge-Cache': 'HIT' } });
+        }
+    }
+    const text = bodyText(await route.load());
+    if (cache) {
+        const copy = new Response(text, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${EDGE_TTL}` } });
+        ctx.waitUntil(cache.put(key, copy).catch(e => console.error('cache put', e?.message)));
+    }
+    return new Response(text, { headers: { 'Content-Type': 'application/json', 'Cache-Control': PUBLIC_CACHE, ...(cache ? { 'X-Edge-Cache': 'MISS' } : {}) } });
+}
+
+async function handleApi(req, env, url, ctx, meta) {
     const db = env.DB;
     const path = url.pathname.replace(/^\/api\/?/, '');
 
@@ -45,55 +116,58 @@ async function handleApi(req, env, url) {
     if (path.startsWith('auth/')) return handleAuth(req, env, path.slice('auth/'.length));
 
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
-    if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405, 0);
+    if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
-    switch (path) {
-        case 'clan': return json(await api.getClan(db));
-        case 'members': return json(await api.getMembers(db, url.searchParams.get('date')));
-        case 'members/dates': return json(await api.getMemberDates(db));
-        case 'wars': return json(await api.getWars(db));
-        case 'raids': return json(await api.getRaids(db));
-        case 'cwl': return json(await api.getCwl(db));
-        case 'history': return json(await api.getHistory(db));
-        case 'donations': return json(await api.getDonations(db, url.searchParams.get('from')));
-        case 'status': return json(await api.getStatus(db), 200, 0);
-    }
-    if (path.startsWith('players/')) {
-        return json(await api.getPlayer(db, decodeURIComponent(path.slice('players/'.length))));
-    }
-    return json({ error: 'not found' }, 404, 0);
+    if (path === 'status') return json(await api.getStatus(db));
+    const route = publicRoute(path, url, db);
+    if (!route) return json({ error: 'not found' }, 404);
+    const version = meta.data_version || meta.last_success || 'none';
+    return cachedPublic(url, path, route, String(version), ctx);
 }
 
 /**
- * War plans are the only writable data: GET /api/war-plans[/:id] for everyone,
- * PUT /api/war-plans/:id (or /defaults) for signed-in Leaders and Co-Leaders.
+ * War plans are private to the clan: GET /api/war-plans[/:id] for signed-in
+ * clan members; PUT /api/war-plans/:id (or /defaults) for signed-in Leaders
+ * and Co-Leaders (plans of ended wars: the Leader only, checked in plans.js).
+ * Never cached anywhere (private, no-store, Vary: Cookie).
  */
 async function handlePlans(req, env, path) {
     const db = env.DB;
-    const id = path === 'war-plans' ? null : decodeURIComponent(path.slice('war-plans/'.length));
-    if (req.method === 'GET') return json(id ? await plans.getWarPlan(db, id) : await plans.getWarPlans(db), 200, 0);
-    if (req.method !== 'PUT' || !id) return json({ error: 'method not allowed' }, 405, 0);
+    const id = path === 'war-plans' ? null : decodeParam(path.slice('war-plans/'.length));
+    if (req.method !== 'GET' && (req.method !== 'PUT' || !id)) return privateJson({ error: 'method not allowed' }, 405);
     try {
-        await requireRole(req, env, ['leader', 'coLeader']);
-        return json(id === 'defaults' ? await plans.putDefaults(db, req) : await plans.putWarPlan(db, id, req), 200, 0);
+        if (req.method === 'GET') {
+            // GET: requireRole checks the session only (CSRF applies to writes).
+            await requireRole(req, env, MEMBER_ROLES);
+            return privateJson(id ? await plans.getWarPlan(db, id) : await plans.getWarPlans(db));
+        }
+        const user = await requireRole(req, env, EDITOR_ROLES);
+        return privateJson(id === 'defaults' ? await plans.putDefaults(db, req, user) : await plans.putWarPlan(db, id, req, user));
     } catch (e) {
-        // HttpError from validation, or a 401/403 from requireRole (not signed in / not allowed).
-        if (e instanceof plans.HttpError || e.status === 401 || e.status === 403) return json({ error: e.message }, e.status, 0);
+        if (isClientError(e)) return privateJson({ error: e.message }, e.status);
         throw e;
     }
 }
 
+/** The meta values every API request needs, in one query. */
+async function readMeta(db) {
+    const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('last_success', 'data_version')").all();
+    return Object.fromEntries(results.map(r => [r.key, JSON.parse(r.value)]));
+}
+
 /**
  * Until the first successful collection (new deployment, or a token that was
- * just added), requests retry a collection at most every 5 minutes so data
- * shows up without waiting for the top of the hour. After that only the cron collects.
+ * just added), requests start a collection at most every 5 minutes so data
+ * shows up without waiting for the top of the hour. The 5-minute lease is
+ * taken atomically, so a burst of requests starts one collection, not many.
+ * After that only the cron collects.
  */
-async function bootstrap(env, ctx) {
-    if (await getMeta(env.DB, 'last_success')) return;
-    const last = await getMeta(env.DB, 'last_collect');
-    if (last && Date.now() - Date.parse(last.startedAt) < 5 * 60_000) return;
+async function bootstrap(env, ctx, meta) {
+    if (meta.last_success) return;
+    if (!(await tryLease(env.DB, 'bootstrap_lease', 5 * 60_000))) return;
+    // Marks a collection as running, so the dashboard polls until it finishes.
     await setMeta(env.DB, 'last_collect', { startedAt: new Date().toISOString(), steps: {}, bootstrap: true });
-    ctx.waitUntil(collect(env));
+    ctx.waitUntil(collect(env, { bootstrap: true }).catch(e => console.error('bootstrap collect', e?.message)));
 }
 
 export default {
@@ -102,23 +176,29 @@ export default {
         if (url.pathname.startsWith('/api/')) {
             try {
                 await ensureSchema(env.DB);
-                await bootstrap(env, ctx);
-                return withSecurityHeaders(await handleApi(req, env, url));
+                const meta = await readMeta(env.DB);
+                await bootstrap(env, ctx, meta);
+                return withSecurityHeaders(await handleApi(req, env, url, ctx, meta));
+            } catch (e) {
+                if (isClientError(e)) return withSecurityHeaders(json({ error: e.message }, e.status));
+                // Details go to the logs only; the client gets a generic message.
+                console.error('api error', url.pathname, e?.name, e?.message, e?.stack);
+                return withSecurityHeaders(json({ error: 'Something went wrong.' }, 500));
             }
-            catch (e) { console.error(e); return withSecurityHeaders(json({ error: e.message }, 500, 0)); }
         }
         return env.ASSETS.fetch(req);
     },
 
-    // Fires every 5 minutes: the full collection on the hour, otherwise a
-    // war-only refresh when a war is near a deadline, else nothing.
+    // Fires every 5 minutes: the full collection (and auth cleanup) on the hour,
+    // otherwise a war-only refresh when a war is near a deadline, else nothing.
     async scheduled(event, env, ctx) {
         ctx.waitUntil(ensureSchema(env.DB).then(async () => {
             const at = new Date(event.scheduledTime);
-            if (at.getUTCMinutes() < 5) await cleanupAuth(env.DB).catch(e => console.error('auth cleanup', e.message));
-            const r = at.getUTCMinutes() < 5 ? await collect(env)
+            const onTheHour = at.getUTCMinutes() < 5;
+            if (onTheHour) await cleanupAuth(env.DB).catch(e => console.error('auth cleanup', e?.message));
+            const r = onTheHour ? await collect(env)
                 : await warDeadlineSoon(env.DB, at) ? await collect(env, { warOnly: true }) : null;
-            if (r) console.log('collect', JSON.stringify(r.steps));
-        }));
+            if (r) console.log('collect', r.skipped || JSON.stringify(r.steps));
+        }).catch(e => console.error('scheduled', e?.message)));
     }
 };

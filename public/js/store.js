@@ -13,19 +13,98 @@ export const store = {
     clan: null,
     wars: [],          // tracked wars (regular + CWL), newest first
     raids: [],         // newest first
-    cwl: [],           // seasons, newest first
+    cwl: [],           // seasons, newest first; each season's `wars` = our CWL wars (from /api/wars) + the other clans' (scores only)
     history: null,     // { clanDaily, events, joinedAt, warlog, trackingSince }
     status: null,
     memberDates: [],
-    warPlans: { defaults: null, plans: {} },   // shared war plans by war id
+    // War plans are private to signed-in clan members (loaded after the session).
+    warPlans: { defaults: null, plans: {} },
+    // 'unloaded' | 'loading' | 'ok' | 'signedOut' | 'forbidden' (signed in, not a clan member) | 'error'
+    warPlansState: 'unloaded',
     session: null,     // { tag, name, role } when signed in (role: current clan role, null if not in the clan)
     loaded: false
 };
 
+const emptyPlans = () => ({ defaults: null, plans: {} });
+
+/** Forgets loaded war plans (sign-out, or a different user signed in). */
+export function resetWarPlans(state = 'unloaded') {
+    store.warPlans = emptyPlans();
+    store.warPlansState = state;
+}
+
+let plansRequest = null;
+
+/**
+ * Loads the war plans for the signed-in member. Resolves the new
+ * store.warPlansState; 401/403 are expected states, not errors.
+ */
+export function loadWarPlans() {
+    if (!store.session) { resetWarPlans('signedOut'); return Promise.resolve(store.warPlansState); }
+    if (!store.session.role) { resetWarPlans('forbidden'); return Promise.resolve(store.warPlansState); }
+    plansRequest ??= (async () => {
+        store.warPlansState = 'loading';
+        try {
+            const res = await fetch('api/war-plans', { cache: 'no-store', credentials: 'same-origin' });
+            if (res.status === 401) resetWarPlans('signedOut');
+            else if (res.status === 403) resetWarPlans('forbidden');
+            else if (!res.ok) throw new Error(`api/war-plans: ${res.status}`);
+            else {
+                const data = await res.json();
+                store.warPlans = { defaults: data?.defaults || null, plans: data?.plans || {} };
+                store.warPlansState = 'ok';
+            }
+        } catch (e) {
+            console.error('Could not load war plans', e);
+            resetWarPlans('error');
+        } finally {
+            plansRequest = null;
+        }
+        return store.warPlansState;
+    })();
+    return plansRequest;
+}
+
+/** Re-reads one war's plan (after a save conflict). Updates the store; resolves the plan or null. */
+export async function reloadWarPlan(id) {
+    const res = await fetch(`api/war-plans/${encodeURIComponent(id)}`, { cache: 'no-store', credentials: 'same-origin' });
+    if (!res.ok) throw Object.assign(new Error(`Could not reload the plan (${res.status})`), { status: res.status });
+    const data = await res.json();
+    if (data.plan) store.warPlans.plans[id] = data.plan;
+    else delete store.warPlans.plans[id];
+    store.warPlans.defaults = data.defaults || store.warPlans.defaults;
+    return data.plan;
+}
+
+// Sign-in / sign-out happen on the account page (account.js), which announces them with this event.
+// Plans belong to whoever is signed in, so drop them; views load them again when needed.
+if (typeof window !== 'undefined') {
+    let lastTag = null;
+    window.addEventListener('session-change', () => {
+        const tag = store.session?.tag || null;
+        if (tag !== lastTag || !store.session) resetWarPlans(store.session ? 'unloaded' : 'signedOut');
+        lastTag = tag;
+    });
+}
+
+/** Our CWL wars come from /api/wars; /api/cwl only carries the other clans' wars. */
+function joinCwl() {
+    for (const season of store.cwl) {
+        const ours = store.wars.filter(w => w.kind === 'cwl' && w.season === season.season);
+        for (const w of ours) w.ours = true;
+        season.wars = [...ours, ...(season.wars || []).filter(w => !w.ours)];
+    }
+}
+
 export async function loadAll() {
-    const keys = ['clan', 'wars', 'raids', 'cwl', 'history', 'status', 'memberDates', 'warPlans'];
-    const paths = ['api/clan', 'api/wars', 'api/raids', 'api/cwl', 'api/history', 'api/status', 'api/members/dates', 'api/war-plans'];
-    const sessionReq = loadSession();
+    const keys = ['clan', 'wars', 'raids', 'cwl', 'history', 'status', 'memberDates'];
+    const paths = ['api/clan', 'api/wars', 'api/raids', 'api/cwl', 'api/history', 'api/status', 'api/members/dates'];
+    // War plans need the session, so they load once it is known (in parallel with the rest).
+    const sessionReq = loadSession().then(async (user) => {
+        store.session = user;
+        await loadWarPlans();
+        return user;
+    });
     const results = await Promise.allSettled(paths.map(getJSON));
     results.forEach((r, i) => {
         if (r.status === 'fulfilled') store[keys[i]] = r.value;
@@ -35,7 +114,7 @@ export async function loadAll() {
     store.wars = [...(store.wars || [])].reverse();
     store.raids = store.raids || [];
     store.cwl = store.cwl || [];
-    store.warPlans = { defaults: store.warPlans?.defaults || null, plans: store.warPlans?.plans || {} };
+    joinCwl();
     store.loaded = true;
     return store;
 }
@@ -80,14 +159,18 @@ export const fetchDonations = (from) => getJSON(from ? `api/donations?from=${enc
 
 /**
  * Saves a war plan (or the default rules, id 'defaults') as the signed-in user.
+ * Plans send the updatedAt they were loaded with (expectedUpdatedAt); the
+ * Worker answers 409 when someone else saved in between.
  * Throws with the Worker's message (and .status) on failure; on success updates the store.
  */
 export async function saveWarPlan(id, body) {
+    const payload = id === 'defaults' ? body : { ...body, expectedUpdatedAt: store.warPlans.plans[id]?.updatedAt ?? null };
     const res = await fetch(`api/war-plans/${encodeURIComponent(id)}`, {
         method: 'PUT',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || `Saving failed (${res.status})`), { status: res.status });

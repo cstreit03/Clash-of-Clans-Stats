@@ -11,6 +11,8 @@ import { exportExcel, exportPdf, bindExports } from '../export.js';
 import { playerRows } from './raids.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
 import { planApplies, effectivePlan, classifyWar, planSummary, VERDICTS } from '../warPlan.js';
+import { loadWarPlans } from '../store.js';
+import { plansLockedHtml, plansState } from './warPlanCard.js';
 
 const pctCell = (v, digits = 0) => v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
 const fix = (v, d = 2) => v == null ? '—' : v.toFixed(d);
@@ -161,6 +163,13 @@ const REPORTS = [
         render(body, s) {
             const wars = store.wars.filter(w => planApplies(w) && warPhase(w) !== 'preparation');
             if (!wars.length) { body.innerHTML = '<div class="card empty"><strong>No regular wars to check yet</strong>The report fills in once battle day starts.</div>'; return null; }
+            // War plans are private to signed-in clan members.
+            const access = plansState();
+            if (access !== 'ok') {
+                body.innerHTML = `<section class="card"><h2 class="card-title">War plans are private</h2><div style="margin-top:6px">${plansLockedHtml(access)}</div></section>`;
+                if (access === 'unloaded' || access === 'loading') loadWarPlans().then(() => { if (body.isConnected) s.rerender(); });
+                return null;
+            }
             // #/reports/war-plan/<war id> opens on that war (linked from the war page).
             if (s.arg) { s.scope = 'one'; s.war = s.arg; s.arg = null; }
             s.scope ??= 'one'; s.filter ??= 'all';
@@ -169,7 +178,12 @@ const REPORTS = [
             const single = s.scope === 'one';
             const list = single ? wars.filter(w => w.id === s.war) : s.scope === 'all' ? wars : wars.slice(0, +s.scope);
             const results = list.map(war => {
-                const plan = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
+                const stored = store.warPlans.plans[war.id];
+                const plan = effectivePlan(stored, store.warPlans.defaults);
+                // A frozen plan is the default plan with the rules the war ended on, not one somebody saved.
+                plan.frozen = !!stored?.frozen;
+                if (plan.frozen) plan.saved = false;
+                plan.updatedBy = stored?.updatedBy || null;
                 return { war, plan, ...classifyWar(war, plan) };
             });
 
@@ -193,8 +207,8 @@ const REPORTS = [
                         <a class="btn no-print" href="#/wars/${encodeURIComponent(s.war)}">${one.plan.saved ? 'View plan' : 'Set up plan'}</a></div>
                     <div class="stack" style="gap:6px">
                     ${one.plan.saved
-                        ? `<p class="note">Saved plan${one.plan.updatedAt ? `, updated ${timeAgo(one.plan.updatedAt)}` : ''}.${one.plan.optedOut.length ? ` Opted out: ${esc(one.plan.optedOut.map(t => nameOf(one.war, t)).join(', '))}.` : ''}</p>`
-                        : '<p class="note"><b>No plan saved for this war</b>, so the default mirror plan is used with nobody opted out.</p>'}
+                        ? `<p class="note">Saved plan${one.plan.updatedBy?.name ? ` by ${esc(one.plan.updatedBy.name)}` : ''}${one.plan.updatedAt ? `, updated ${timeAgo(one.plan.updatedAt)}` : ''}.${one.plan.optedOut.length ? ` Opted out: ${esc(one.plan.optedOut.map(t => nameOf(one.war, t)).join(', '))}.` : ''}</p>`
+                        : `<p class="note"><b>No plan saved for this war</b>, so the default mirror plan is used with nobody opted out${one.plan.frozen ? ', with the default rules from when the war ended' : ''}.</p>`}
                     ${untimed ? '<p class="note">This war has no hourly timing, so off-target attacks that depend on the time left show as “Can’t tell”.</p>' : ''}</div>`
                 : `<h2 class="card-title">Plans for these wars</h2>
                     <p class="note" style="margin-top:6px">${results.length} regular war${results.length === 1 ? '' : 's'}, ${fmtDate(parseCoc(list[list.length - 1].startTime))} to ${fmtDate(parseCoc(list[0].startTime))}. ${

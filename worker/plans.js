@@ -1,13 +1,23 @@
 /**
  * War plans: who attacks which enemy base in a regular war, who sat it out and
- * the rule settings, shared by the whole clan. Reads are public; writes are for
- * signed-in Leaders and Co-Leaders (checked in index.js). The dashboard's
- * public/js/warPlan.js explains the plan format and checks attacks against it.
+ * the rule settings. Private to the clan: reading needs a signed-in clan member,
+ * writing a signed-in Leader or Co-Leader (checked in index.js; plans for wars
+ * that have ended only the Leader). The dashboard's public/js/warPlan.js
+ * explains the plan format and checks attacks against it.
+ *
+ * Every saved plan records who saved it (updatedBy) and when (updatedAt).
+ * Saves are optimistic: the client sends the updatedAt it loaded as
+ * expectedUpdatedAt and gets 409 if someone else saved in between.
+ *
+ * Once a war ends its rules are frozen: a war without a saved plan gets a copy
+ * of the default rules at that moment (frozen: true), so changing the defaults
+ * later never rewrites past violation reports.
  */
-import { getMeta, setMeta } from './store.js';
+import { getMeta } from './store.js';
+import { parseCocDate } from './coc.js';
 
 export const DEFAULT_RULES = { openHoursLeft: 8, cleanupSecondAttackOnly: true };
-const MAX_BODY = 32 * 1024;
+const MAX_BODY = 16 * 1024;
 
 export class HttpError extends Error {
     constructor(status, message) { super(message); this.status = status; }
@@ -16,11 +26,14 @@ const bad = (message) => new HttpError(400, message);
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const short = (x) => JSON.stringify(x)?.slice(0, 24);
 
+/** Date -> the CoC API's time format ("20261026T004506.000Z"), which sorts like the stored end_time. */
+const cocTime = (d) => d.toISOString().replace(/[-:]/g, '');
+
 async function getDefaults(db) {
-    return (await getMeta(db, 'war_plan_defaults')) || { rules: { ...DEFAULT_RULES }, updatedAt: null };
+    return (await getMeta(db, 'war_plan_defaults')) || { rules: { ...DEFAULT_RULES }, updatedAt: null, updatedBy: null };
 }
 
-/** { defaults: { rules, updatedAt }, plans: { [warId]: plan } } */
+/** { defaults: { rules, updatedAt, updatedBy }, plans: { [warId]: plan } } */
 export async function getWarPlans(db) {
     const { results } = await db.prepare('SELECT war_id, data FROM war_plans').all();
     return { defaults: await getDefaults(db), plans: Object.fromEntries(results.map(r => [r.war_id, JSON.parse(r.data)])) };
@@ -33,11 +46,28 @@ export async function getWarPlan(db, id) {
     return { id, plan: row ? JSON.parse(row.data) : null, defaults: await getDefaults(db) };
 }
 
-async function readJson(req) {
-    if (+(req.headers.get('Content-Length') || 0) > MAX_BODY) throw new HttpError(413, 'Request body is too large.');
-    const text = await req.text();
-    if (text.length > MAX_BODY) throw new HttpError(413, 'Request body is too large.');
-    try { return JSON.parse(text); } catch { throw bad('Request body must be JSON.'); }
+/** Reads a JSON object body of at most MAX_BODY bytes (streamed, so a lying Content-Length can't get past it). */
+export async function readJson(req) {
+    const type = (req.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') throw new HttpError(415, 'Send JSON (Content-Type: application/json).');
+    if (Number(req.headers.get('Content-Length')) > MAX_BODY) throw new HttpError(413, 'Request body is too large.');
+    let size = 0;
+    const chunks = [];
+    if (req.body) {
+        const reader = req.body.getReader();
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > MAX_BODY) { await reader.cancel().catch(() => {}); throw new HttpError(413, 'Request body is too large.'); }
+            chunks.push(value);
+        }
+    }
+    const bytes = new Uint8Array(size);
+    let off = 0;
+    for (const c of chunks) { bytes.set(c, off); off += c.byteLength; }
+    try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+    catch { throw bad('Request body must be JSON.'); }
 }
 
 export function validateRules(r) {
@@ -86,23 +116,88 @@ export function validatePlan(body, war) {
     return { strategy, optedOut: out, assignments, rules: validateRules(body.rules) };
 }
 
-/** PUT /api/war-plans/:id (regular wars only). Returns the saved plan. */
-export async function putWarPlan(db, id, req) {
-    const body = await readJson(req);
-    const row = await db.prepare('SELECT kind, data FROM wars WHERE id = ? AND ours = 1').bind(id).first();
-    if (!row) throw new HttpError(404, 'No tracked war with that id.');
-    if (row.kind !== 'regular') throw bad('War plans are for regular wars only.');
-    const plan = { ...validatePlan(body, JSON.parse(row.data)), updatedAt: new Date().toISOString() };
-    await db.prepare('INSERT OR REPLACE INTO war_plans (war_id, data, updated_at) VALUES (?, ?, ?)')
-        .bind(id, JSON.stringify(plan), plan.updatedAt).run();
-    return plan;
+/** A war has ended when the API says so, or its end time has passed (the final snapshot may be missing). */
+export const warHasEnded = (row, now = new Date()) =>
+    row.state === 'warEnded' || (row.state !== 'preparation' && !!row.end_time && parseCocDate(row.end_time) <= now);
+
+const conflict = () => new HttpError(409, 'Someone else saved this plan; reload to see their changes.');
+
+/** A timestamp later than `previous` (so two saves never share one). */
+function nextTimestamp(now, previous) {
+    const iso = now.toISOString();
+    return previous && iso <= previous ? new Date(Date.parse(previous) + 1).toISOString() : iso;
 }
 
-/** PUT /api/war-plans/defaults: the clan-wide default rules, body { rules }. */
-export async function putDefaults(db, req) {
+/**
+ * PUT /api/war-plans/:id (regular wars only). `user` is requireRole's
+ * { tag, name, role }. The body is the plan plus expectedUpdatedAt: the
+ * updatedAt of the plan the client loaded, or null when it loaded no plan.
+ * Returns the saved plan.
+ */
+export async function putWarPlan(db, id, req, user, now = new Date()) {
+    const body = await readJson(req);
+    if (!isObj(body)) throw bad('The plan must be a JSON object.');
+    if (!Object.hasOwn(body, 'expectedUpdatedAt')) throw bad('expectedUpdatedAt is required: the updatedAt of the plan you loaded, or null for a new plan.');
+    const expected = body.expectedUpdatedAt;
+    if (expected !== null && (typeof expected !== 'string' || expected.length > 40)) throw bad('expectedUpdatedAt must be a timestamp or null.');
+
+    const row = await db.prepare('SELECT kind, state, end_time, data FROM wars WHERE id = ? AND ours = 1').bind(id).first();
+    if (!row) throw new HttpError(404, 'No tracked war with that id.');
+    if (row.kind !== 'regular') throw bad('War plans are for regular wars only.');
+    if (warHasEnded(row, now) && user?.role !== 'leader') {
+        throw new HttpError(403, 'This war has ended, so only the Leader can change its plan.');
+    }
+    const plan = validatePlan(body, JSON.parse(row.data));
+
+    const current = await db.prepare('SELECT updated_at FROM war_plans WHERE war_id = ?').bind(id).first();
+    if ((current?.updated_at ?? null) !== expected) throw conflict();
+    const saved = { ...plan, updatedAt: nextTimestamp(now, current?.updated_at), updatedBy: { tag: user.tag, name: user.name } };
+    // The check above gives a clear answer; the conditional write makes it atomic.
+    const r = expected === null
+        ? await db.prepare('INSERT INTO war_plans (war_id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT (war_id) DO NOTHING')
+            .bind(id, JSON.stringify(saved), saved.updatedAt).run()
+        : await db.prepare('UPDATE war_plans SET data = ?, updated_at = ? WHERE war_id = ? AND updated_at = ?')
+            .bind(JSON.stringify(saved), saved.updatedAt, id, expected).run();
+    if ((r?.meta?.changes ?? 0) !== 1) throw conflict();
+    return saved;
+}
+
+/**
+ * Statement that gives every ended regular war without a plan a frozen copy
+ * of `rules` (mirror, nobody opted out). Wars that have a plan keep it.
+ */
+function freezeStatement(db, rules, now) {
+    const at = now.toISOString();
+    const frozen = { strategy: 'mirror', optedOut: [], assignments: {}, rules, updatedAt: at, updatedBy: null, frozen: true };
+    return db.prepare(`INSERT INTO war_plans (war_id, data, updated_at)
+        SELECT w.id, ?, ? FROM wars w
+        WHERE w.ours = 1 AND w.kind = 'regular' AND w.state != 'preparation'
+          AND (w.state = 'warEnded' OR w.end_time <= ?)
+          AND NOT EXISTS (SELECT 1 FROM war_plans p WHERE p.war_id = w.id)`)
+        .bind(JSON.stringify(frozen), at, cocTime(now));
+}
+
+/** Freezes the current default rules into every ended war without a plan (run by the collector). Returns how many. */
+export async function freezeEndedWars(db, now = new Date()) {
+    const { rules } = await getDefaults(db);
+    const r = await freezeStatement(db, validateRules(rules), now).run();
+    return r?.meta?.changes ?? 0;
+}
+
+/**
+ * PUT /api/war-plans/defaults: the clan-wide default rules, body { rules }.
+ * Wars that have ended first get the OLD rules frozen in (same batch), so the
+ * new defaults only apply to wars that haven't ended.
+ */
+export async function putDefaults(db, req, user, now = new Date()) {
     const body = await readJson(req);
     if (!isObj(body)) throw bad('Body must be { "rules": { ... } }.');
-    const defaults = { rules: validateRules(body.rules ?? {}), updatedAt: new Date().toISOString() };
-    await setMeta(db, 'war_plan_defaults', defaults);
+    const rules = validateRules(body.rules ?? {});
+    const old = await getDefaults(db);
+    const defaults = { rules, updatedAt: nextTimestamp(now, old.updatedAt), updatedBy: user ? { tag: user.tag, name: user.name } : null };
+    await db.batch([
+        freezeStatement(db, validateRules(old.rules), now),
+        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').bind('war_plan_defaults', JSON.stringify(defaults))
+    ]);
     return defaults;
 }
