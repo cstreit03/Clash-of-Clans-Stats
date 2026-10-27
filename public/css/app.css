@@ -660,8 +660,16 @@ details.disclosure > div { padding-bottom: 14px; }
 .form-ok b { color: inherit; }
 .auth-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .auth-actions .btn { height: 44px; padding: 0 18px; }
-.auth-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-size: 14px; }
-.auth-links a { color: var(--accent); font-weight: 600; text-underline-offset: 2px; }
+/* Sign in with Discord: Discord's blurple, darkened so white text passes AA (6.4:1); same in both themes. */
+.btn-discord { background: #4752c4; border-color: #4752c4; color: #fff; }
+.btn-discord:hover { background: #3c45a5; border-color: #3c45a5; color: #fff; }
+.btn-discord:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn-discord[disabled] { cursor: not-allowed; }
+.btn-danger { color: var(--bad); border-color: var(--bad); }
+.btn-danger:hover { background: var(--bad-bg); border-color: var(--bad); }
+.auth > .card + .card { margin-top: 16px; }
+.auth > .form-error { margin-bottom: 16px; }
+.auth-consent a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .auth-facts { display: grid; gap: 10px; margin: 0; }
 .auth-facts div { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .auth-facts dt { color: var(--muted); font-size: 14px; }

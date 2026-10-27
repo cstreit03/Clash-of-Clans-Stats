@@ -1,1 +1,6 @@
 COC_API_TOKEN=Your_COC_API_Token_Here
+# Optional, for "Sign in with Discord" locally (add http://localhost:8787/api/auth/discord/callback
+# as a redirect in the Discord application):
+# DISCORD_CLIENT_ID=123456789012345678
+# DISCORD_CLIENT_SECRET=Your_Discord_Client_Secret
+# SITE_ORIGIN=http://localhost:8787

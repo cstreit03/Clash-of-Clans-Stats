@@ -34,7 +34,7 @@ function route() {
         case 'cwl': return { view: cwl, section, params: { season: a, tab: b } };
         case 'raids': return { view: raids, section, params: { start: a } };
         case 'reports': return { view: reports, section, params: { id: a, arg: b } };
-        case 'account': return { view: account, section, params: { mode: a } };
+        case 'account': return { view: account, section, params: { mode: a, arg: b } };
         default: return { view: overview, section: '' };
     }
 }
@@ -53,6 +53,8 @@ let lastSection = null;
 
 function render({ keepScroll = false } = {}) {
     const { view, section, params } = route();
+    // Signing in brings you back to the page you were on.
+    if (section !== 'account') store.returnTo = location.hash || '#/';
     const main = document.getElementById('main');
     cleanup?.();
     cleanup = null;

@@ -15,13 +15,22 @@ const STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS meta ( key TEXT PRIMARY KEY, value TEXT )`,
     // War plans, keyed by war id (data: { strategy, optedOut, assignments, rules, updatedAt }).
     `CREATE TABLE IF NOT EXISTS war_plans ( war_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL )`,
-    // Accounts (worker/auth.js). Times are epoch milliseconds; tokens are stored as SHA-256 hex only.
-    // pw_ver changes on every password reset; a session is only valid while its pw_ver matches.
-    `CREATE TABLE IF NOT EXISTS users ( tag TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT, pw_alg TEXT NOT NULL, pw_iter INTEGER NOT NULL, pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, pw_ver INTEGER NOT NULL DEFAULT 0 )`,
-    `CREATE TABLE IF NOT EXISTS sessions ( id_hash TEXT PRIMARY KEY, tag TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, last_seen INTEGER NOT NULL, pw_ver INTEGER NOT NULL DEFAULT 0 )`,
-    `CREATE INDEX IF NOT EXISTS sessions_tag ON sessions (tag)`,
-    `CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires)`,
-    `CREATE TABLE IF NOT EXISTS verify_tickets ( id_hash TEXT PRIMARY KEY, tag TEXT NOT NULL, name TEXT, role TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
+    // Accounts (worker/auth.js): Sign in with Discord. Times are epoch milliseconds; tokens are stored as SHA-256 hex only.
+    // The email + password tables of earlier versions are dropped (no emails or password hashes are kept). Their
+    // names are never reused, so dropping them on every first run of an isolate is a no-op once they are gone.
+    `DROP TABLE IF EXISTS users`,
+    `DROP TABLE IF EXISTS sessions`,
+    `DROP TABLE IF EXISTS verify_tickets`,
+    // One row per linked player: one Discord account per player and one player per Discord account.
+    // link_id is random per link; sessions belong to it, so unlinking / moving the player ends them.
+    `CREATE TABLE IF NOT EXISTS discord_links ( tag TEXT PRIMARY KEY, discord_id TEXT NOT NULL UNIQUE, discord_name TEXT, name TEXT, link_id TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, updated INTEGER NOT NULL )`,
+    `CREATE TABLE IF NOT EXISTS auth_sessions ( id_hash TEXT PRIMARY KEY, link_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, last_seen INTEGER NOT NULL )`,
+    `CREATE INDEX IF NOT EXISTS auth_sessions_link ON auth_sessions (link_id)`,
+    `CREATE INDEX IF NOT EXISTS auth_sessions_expires ON auth_sessions (expires)`,
+    // Pending Discord sign-ins (10 min): SHA-256 of the OAuth state, the PKCE verifier, where to return, hashed IP bucket.
+    `CREATE TABLE IF NOT EXISTS oauth_states ( id_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL, return_to TEXT NOT NULL, ip_key TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
+    // After Discord, before a player is linked (10 min, single use).
+    `CREATE TABLE IF NOT EXISTS link_tickets ( id_hash TEXT PRIMARY KEY, discord_id TEXT NOT NULL, discord_name TEXT, return_to TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
     // Rate-limit counters: one row per (scope, key, window, sub); keys are SHA-256 hex. WITHOUT ROWID
     // and no secondary index, so an increment is a single row write.
     `CREATE TABLE IF NOT EXISTS auth_limits ( scope TEXT NOT NULL, key TEXT NOT NULL, win INTEGER NOT NULL, sub TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL, PRIMARY KEY (scope, key, win, sub) ) WITHOUT ROWID`,
@@ -31,33 +40,10 @@ const STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS role_cache ( tag TEXT PRIMARY KEY, name TEXT, role TEXT, in_clan INTEGER NOT NULL, checked INTEGER NOT NULL )`
 ];
 
-/**
- * Columns added after their table was first released. CREATE TABLE IF NOT EXISTS
- * never changes an existing table, so each is added with ALTER TABLE when
- * missing ("duplicate column" from a concurrent first run is ignored).
- */
-const ADDED_COLUMNS = [
-    ['users', 'pw_ver', 'INTEGER NOT NULL DEFAULT 0'],
-    ['sessions', 'pw_ver', 'INTEGER NOT NULL DEFAULT 0']
-];
-
-async function addMissingColumns(db) {
-    for (const [table, column, type] of ADDED_COLUMNS) {
-        const cols = await db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all().catch(() => null);
-        if (cols?.results?.some(c => c.name === column)) continue;
-        try {
-            await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`).run();
-        } catch (e) {
-            if (!/duplicate column/i.test(String(e?.message))) throw e;
-        }
-    }
-}
-
 let ready = null;
 
 export function ensureSchema(db) {
     ready ??= db.batch(STATEMENTS.map(s => db.prepare(s)))
-        .then(() => addMissingColumns(db))
         .catch(e => { ready = null; throw e; });
     return ready;
 }

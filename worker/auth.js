@@ -1,32 +1,41 @@
 /**
- * Clan accounts: sign-up with proof of player ownership, email + password
- * sign-in, sessions, and role checks against the player's CURRENT in-game role.
+ * Clan accounts: "Sign in with Discord", a one-time link between a Discord
+ * account and a player (proven with the in-game API token), sessions, and role
+ * checks against the player's CURRENT in-game role. No passwords, no emails.
  *
  * Security model (see README "Accounts: security model"):
- * - Ownership of a player tag is proven with the in-game API token through the
- *   official /players/{tag}/verifytoken endpoint, reached through the RoyaleAPI
- *   proxy (COC_API_BASE). The token is only forwarded, never stored or logged.
- *   Only players on the latest roster snapshot can try, the player must be in
- *   the clan per a LIVE lookup, and upstream calls have a site-wide budget.
- * - Verification yields a random single-use ticket (10 min). Only its SHA-256
- *   is stored. Register / reset consume it before doing anything that could
- *   reveal information about other accounts.
- * - Passwords: NFC-normalised, PBKDF2-SHA256 (PBKDF2_ITERATIONS, default and
- *   maximum 100,000), 16-byte random salt per user; re-hashed on sign-in when
- *   the configured iteration count changes.
+ * - Discord proves the Discord identity: OAuth2 authorization code flow with
+ *   PKCE (S256), scope `identify` only. The `state` is random, stored only as a
+ *   SHA-256 hash (single use, 10 minutes) next to the PKCE verifier, and bound
+ *   to the browser by a short-lived HttpOnly __Host- cookie (SameSite=Lax: the
+ *   callback is a top-level navigation from discord.com). The redirect URI comes
+ *   from configuration (SITE_ORIGIN or DISCORD_REDIRECT_URI), never from the
+ *   request. Discord's access token is used once to read the user id and dropped.
+ * - The in-game API token proves the player, once, when a Discord account is
+ *   linked: through the official /players/{tag}/verifytoken endpoint, reached
+ *   through the RoyaleAPI proxy (COC_API_BASE). Only players on the latest
+ *   roster snapshot can try, the player must be in the clan per a LIVE lookup,
+ *   and upstream calls have a site-wide budget. The token is never stored.
+ * - One player per Discord account and one Discord account per player. Linking
+ *   a player that is linked elsewhere MOVES the link (the in-game token just
+ *   proved ownership) and ends the old account's sessions.
  * - Sessions: 32 random bytes in an HttpOnly, Secure, SameSite=Strict
  *   __Host- cookie; only the SHA-256 of the token is stored. Each session
- *   records the account's password version and dies when it changes (reset).
- *   At most MAX_SESSIONS per account.
+ *   belongs to one link (link_id, random per link): unlinking, re-linking or a
+ *   moved link ends every session of the old link. At most MAX_SESSIONS per link.
  * - A session never carries a role. Every check resolves the current role from
  *   the live player endpoint (cached for ROLE_TTL). If the lookup fails,
  *   Leader / Co-Leader access fails closed (503); only non-privileged roles
  *   may come from a recent roster snapshot.
  * - State-changing requests need Origin == request origin and X-Requested-With: fetch.
+ *   The two GET navigations (start, callback) change nothing an attacker can use:
+ *   start only issues a state and redirects to Discord; the callback needs the
+ *   state from the browser's own cookie, and Discord's code only works with the
+ *   PKCE verifier that never left the server.
  * - Rate limits are counters per (scope, key, 15-minute window), reserved with
- *   a single atomic UPSERT BEFORE the expensive or upstream work, so parallel
- *   requests can't overshoot them and each attempt costs at most one D1 write
- *   per counter.
+ *   a single atomic UPSERT BEFORE the upstream work. Sign-in starts are limited
+ *   by counting pending states (per IP bucket and site-wide) in the same
+ *   statement that inserts one, so a start costs one D1 write.
  */
 import { CocApi, encodeTag } from './coc.js';
 import { ensureSchema } from './schema.js';
@@ -35,28 +44,26 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 export const SESSION_COOKIE = '__Host-session';
+export const OAUTH_COOKIE = '__Host-oauth';
+export const LINK_COOKIE = '__Host-link';
 const SESSION_IDLE = 30 * DAY;          // sliding expiry
 const SESSION_MAX = 90 * DAY;           // absolute lifetime
 const SESSION_TOUCH = 60 * MINUTE;      // how often last_seen / expiry are refreshed
-const MAX_SESSIONS = 10;                // per account; older ones are dropped
-const TICKET_TTL = 10 * MINUTE;
+const MAX_SESSIONS = 10;                // per link; older ones are dropped
+const STATE_TTL = 10 * MINUTE;          // a sign-in started at Discord must come back within this
+const LINK_TTL = 10 * MINUTE;           // after Discord: time to link a player
 const ROLE_TTL = 5 * MINUTE;            // a successful live lookup is trusted this long
 const ROLE_FAIL_TTL = MINUTE;           // a failed lookup isn't retried upstream for this long
 const SNAPSHOT_MAX_AGE = 2 * DAY;       // roster fallback (non-privileged roles only) when this fresh
 
-const PBKDF2_MAX = 100_000;             // the maximum Workers' WebCrypto accepts
-const PBKDF2_MIN = 1_000;
-const PBKDF2_ALG = 'pbkdf2-sha256';
-
-/** Configured PBKDF2 iteration count (env PBKDF2_ITERATIONS, default and max 100,000). */
-export function pbkdf2Iterations(env) {
-    const n = Number.parseInt(env?.PBKDF2_ITERATIONS, 10);
-    if (!Number.isFinite(n)) return PBKDF2_MAX;
-    return Math.min(PBKDF2_MAX, Math.max(PBKDF2_MIN, n));
-}
-
 export const MAX_BODY = 4096;
-const PW_MIN = 10, PW_MAX = 256, EMAIL_MAX = 254;
+
+/** Discord endpoints (identify scope only). */
+export const DISCORD_AUTHORIZE = 'https://discord.com/oauth2/authorize';
+export const DISCORD_TOKEN = 'https://discord.com/api/oauth2/token';
+export const DISCORD_ME = 'https://discord.com/api/users/@me';
+export const CALLBACK_PATH = '/api/auth/discord/callback';
+export const DISCORD_TIMEOUT_MS = 8000;
 
 /**
  * Rate limits: attempts per fixed 15-minute window. Each is a counter row
@@ -64,24 +71,24 @@ const PW_MIN = 10, PW_MAX = 256, EMAIL_MAX = 254;
  */
 const WINDOW = 15 * MINUTE;
 const LIMITS = {
-    'verify-ip': 10,        // verify calls per IP bucket (each one calls Clash of Clans)
-    'verify-global': 60,    // verify calls site-wide: protects the CoC API key
-    'login': 5,             // password checks per (account, IP bucket)
-    'login-email': 30,      // password checks per account from all IPs (high: distributed guessing only)
-    'login-ip': 20,         // password checks per IP bucket, any account
-    'login-global': 100,    // password checks site-wide: caps PBKDF2 CPU and D1 writes
-    'login-ok': 10          // successful sign-ins per account
+    'verify-ip': 10,        // player checks per IP bucket (each one calls Clash of Clans)
+    'verify-global': 60     // player checks site-wide: protects the CoC API key
 };
+/** Pending (unfinished, unexpired) Discord sign-ins: per IP bucket and site-wide. */
+const OAUTH_PENDING_IP = 10;
+const OAUTH_PENDING_GLOBAL = 40;
 
 export const ROLES = ['leader', 'coLeader', 'admin', 'member'];
 /** Roles that are never granted from stale data. */
 const PRIVILEGED = new Set(['leader', 'coLeader']);
 const TAG_RE = /^#[0289PYLQGRJCUV]{3,14}$/;
 const API_TOKEN_RE = /^[A-Za-z0-9]{4,64}$/;
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
-const COMMON_PASSWORDS = new Set(['password12', 'password123', 'password1234', '1234567890', '12345678910', '0123456789',
-    'qwertyuiop', 'qwerty1234', 'qwerty12345', 'iloveyou12', 'clashofclans', 'clashofclans1', 'clashofclans123',
-    'aaaaaaaaaa', '1111111111', '0000000000', 'abcdefghij', 'abcd123456', 'letmein123', 'welcome123', 'passw0rd12']);
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;            // our random tokens (32 bytes, base64url)
+const SNOWFLAKE_RE = /^\d{17,20}$/;
+const CODE_RE = /^[A-Za-z0-9._~-]{1,256}$/;
+/** Where to go after signing in: a hash route of this site, nothing else. */
+const RETURN_RE = /^#\/[A-Za-z0-9\-._~/%]{0,200}$/;
+const DEFAULT_RETURN = '#/account';
 
 /** Error carrying an HTTP status and a message that is safe to show. */
 export class HttpError extends Error {
@@ -104,16 +111,16 @@ export function b64url(bytes) {
     return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function b64urlDecode(str) {
-    const s = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
-    return Uint8Array.from(s, c => c.charCodeAt(0));
-}
-
 const randomToken = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
 
 async function sha256Hex(text) {
     const d = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)));
     return Array.from(d, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** PKCE S256: base64url(SHA-256(verifier)). */
+export async function pkceChallenge(verifier) {
+    return b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
 }
 
 /** Constant-time comparison of two byte arrays (length is not secret here). */
@@ -124,32 +131,29 @@ export function timingSafeEqual(a, b) {
     return diff === 0;
 }
 
+// ---------- Configuration ----------
+
 /**
- * Passwords are NFC-normalised first, so the same password typed on devices that
- * compose accented characters differently ("é" vs "e" + combining accent) matches.
+ * The Discord sign-in settings, or null when sign-in isn't set up:
+ * DISCORD_CLIENT_ID (a snowflake; the placeholder in wrangler.toml doesn't
+ * count), DISCORD_CLIENT_SECRET (a Worker secret), and the redirect URI from
+ * DISCORD_REDIRECT_URI or SITE_ORIGIN + CALLBACK_PATH. The redirect URI must be
+ * https (http only for localhost) and point at CALLBACK_PATH.
  */
-const normalizePassword = (pw) => pw.normalize('NFC');
-
-async function pbkdf2(password, salt, iterations) {
-    const key = await crypto.subtle.importKey('raw', enc.encode(normalizePassword(password)), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
-    return new Uint8Array(bits);
+export function discordConfig(env) {
+    const clientId = typeof env?.DISCORD_CLIENT_ID === 'string' ? env.DISCORD_CLIENT_ID.trim() : '';
+    const secret = typeof env?.DISCORD_CLIENT_SECRET === 'string' ? env.DISCORD_CLIENT_SECRET.trim() : '';
+    if (!SNOWFLAKE_RE.test(clientId) || secret.length < 8) return null;
+    const site = typeof env.SITE_ORIGIN === 'string' ? env.SITE_ORIGIN.trim().replace(/\/+$/, '') : '';
+    const raw = typeof env.DISCORD_REDIRECT_URI === 'string' && env.DISCORD_REDIRECT_URI.trim()
+        ? env.DISCORD_REDIRECT_URI.trim() : site ? `${site}${CALLBACK_PATH}` : '';
+    let u;
+    try { u = new URL(raw); } catch { return null; }
+    const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) return null;
+    if (u.pathname !== CALLBACK_PATH || u.search || u.hash || u.username || u.password) return null;
+    return { clientId, secret, redirectUri: u.href, origin: u.origin };
 }
-
-export async function hashPassword(password, iterations = PBKDF2_MAX) {
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const hash = await pbkdf2(password, salt, iterations);
-    return { alg: PBKDF2_ALG, iterations, salt: b64url(salt), hash: b64url(hash) };
-}
-
-export async function verifyPassword(password, user) {
-    if (user.pw_alg !== PBKDF2_ALG) return false;
-    const hash = await pbkdf2(password, b64urlDecode(user.pw_salt), user.pw_iter);
-    return timingSafeEqual(hash, b64urlDecode(user.pw_hash));
-}
-
-// Unknown emails still pay for one PBKDF2 run, so timing doesn't reveal which emails exist.
-const dummyUser = (iterations) => ({ pw_alg: PBKDF2_ALG, pw_iter: iterations, pw_salt: 'AAAAAAAAAAAAAAAAAAAAAA', pw_hash: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' });
 
 // ---------- Input validation ----------
 
@@ -160,28 +164,9 @@ export function normalizeTag(input) {
     return TAG_RE.test(t) ? t : null;
 }
 
-export function normalizeEmail(input) {
-    if (typeof input !== 'string') return null;
-    const e = input.trim().toLowerCase();
-    if (e.length < 3 || e.length > EMAIL_MAX || !EMAIL_RE.test(e)) return null;
-    if (e.split('@')[0].length > 64) return null;
-    return e;
-}
-
-/** Returns an error message, or null when the password is acceptable. */
-export function passwordProblem(pw, email) {
-    if (typeof pw !== 'string') return 'Enter a password.';
-    pw = normalizePassword(pw);
-    const len = [...pw].length;
-    if (len < PW_MIN) return `Use at least ${PW_MIN} characters.`;
-    if (len > PW_MAX) return `Use at most ${PW_MAX} characters.`;
-    // Control characters are never typed on purpose (and break some password managers).
-    if (/[\u0000-\u001f\u007f]/.test(pw)) return 'The password contains characters that can\'t be used.';
-    if (!pw.trim()) return 'The password can\'t be only spaces.';
-    const lower = pw.toLowerCase();
-    if (new Set(pw).size < 4 || COMMON_PASSWORDS.has(lower)) return 'That password is too easy to guess.';
-    if (email && (lower === email || lower === email.split('@')[0])) return 'Don\'t use your email as the password.';
-    return null;
+/** A same-site hash route ("#/wars/x") to return to after signing in; anything else -> "#/account". */
+export function safeReturn(input) {
+    return typeof input === 'string' && RETURN_RE.test(input) ? input : DEFAULT_RETURN;
 }
 
 // ---------- Request helpers ----------
@@ -219,6 +204,12 @@ function parseCookies(header) {
         if (k && !(k in out)) out[k] = part.slice(i + 1).trim();
     }
     return out;
+}
+
+/** One of our random-token cookies, if present and well-formed. */
+function cookieValue(req, name) {
+    const v = parseCookies(req.headers.get('Cookie'))[name];
+    return v && TOKEN_RE.test(v) ? v : null;
 }
 
 const isSafeMethod = (m) => m === 'GET' || m === 'HEAD';
@@ -264,7 +255,7 @@ export async function readJson(req) {
 
 // ---------- Rate limiting ----------
 
-/** Keys are hashed so the table holds no raw IPs or emails. */
+/** Keys are hashed so the tables hold no raw IPs. */
 const limitKey = (kind, value) => sha256Hex(`${kind}:${value}`);
 const windowOf = (now) => Math.floor(now / WINDOW);
 const retryAfterSec = (now) => Math.max(1, Math.ceil(((windowOf(now) + 1) * WINDOW - now) / 1000));
@@ -278,18 +269,15 @@ function tooMany(now, message = 'Too many attempts.') {
 const busy = (now) => new HttpError(503, 'Too many requests right now. Try again shortly.', { retryAfter: retryAfterSec(now) });
 
 /**
- * Atomically reserves one attempt in counter (scope, key, sub) for the current
- * window: true when it was under `limit` (and, if `totalLimit` is given, the sum
- * over all `sub`s of (scope, key) was under it too), false when it is used up.
- * A single conditional UPSERT, so concurrent requests can never overshoot the
- * limit, and a refused attempt writes nothing.
+ * Atomically reserves one attempt in counter (scope, key) for the current
+ * window: true when it was under `limit`, false when it is used up. A single
+ * conditional UPSERT, so concurrent requests can never overshoot the limit,
+ * and a refused attempt writes nothing.
  */
-async function reserve(db, scope, key, now, { sub = '', limit = LIMITS[scope], totalLimit = null } = {}) {
-    const r = await db.prepare(`INSERT INTO auth_limits (scope, key, sub, win, n)
-        SELECT ?1, ?2, ?3, ?4, 1
-        WHERE ?6 IS NULL OR (SELECT COALESCE(SUM(n), 0) FROM auth_limits WHERE scope = ?1 AND key = ?2 AND win = ?4) < ?6
+async function reserve(db, scope, key, now, { sub = '', limit = LIMITS[scope] } = {}) {
+    const r = await db.prepare(`INSERT INTO auth_limits (scope, key, sub, win, n) VALUES (?1, ?2, ?3, ?4, 1)
         ON CONFLICT (scope, key, win, sub) DO UPDATE SET n = n + 1 WHERE n < ?5`)
-        .bind(scope, key, sub, windowOf(now), limit, totalLimit).run();
+        .bind(scope, key, sub, windowOf(now), limit).run();
     return (r?.meta?.changes ?? 0) > 0;
 }
 
@@ -298,13 +286,6 @@ async function peek(db, scope, key, now, sub = '') {
     const row = await db.prepare('SELECT n FROM auth_limits WHERE scope = ? AND key = ? AND sub = ? AND win = ?')
         .bind(scope, key, sub, windowOf(now)).first();
     return row?.n ?? 0;
-}
-
-/** Gives back reservations (a successful sign-in shouldn't count as a failed one). */
-function refundStmts(db, now, items) {
-    return items.map(([scope, key, sub = '']) => db.prepare(
-        'UPDATE auth_limits SET n = n - 1 WHERE scope = ? AND key = ? AND sub = ? AND win = ? AND n > 0')
-        .bind(scope, key, sub, windowOf(now)));
 }
 
 // ---------- Current role ----------
@@ -360,64 +341,75 @@ export async function currentRole(env, tag, { now = Date.now(), fresh = false } 
     }
 }
 
+// ---------- Cookies ----------
+
+const cookie = (name, value, maxAgeSec, sameSite = 'Strict') =>
+    `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${maxAgeSec}`;
+const sessionCookie = (token) => cookie(SESSION_COOKIE, token, Math.floor(SESSION_MAX / 1000));
+export const clearSessionCookie = () => cookie(SESSION_COOKIE, '', 0);
+// Lax: the browser must send it on the top-level navigation back from discord.com.
+const oauthCookie = (state) => cookie(OAUTH_COOKIE, state, STATE_TTL / 1000, 'Lax');
+const clearOauthCookie = () => cookie(OAUTH_COOKIE, '', 0, 'Lax');
+const linkCookie = (token) => cookie(LINK_COOKIE, token, LINK_TTL / 1000);
+const clearLinkCookie = () => cookie(LINK_COOKIE, '', 0);
+
 // ---------- Sessions ----------
 
-function sessionCookie(token, maxAgeSec) {
-    return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAgeSec}`;
-}
-export const clearSessionCookie = () => sessionCookie('', 0);
-
-/** The raw session token from the request's cookie, if it is well-formed. */
-function cookieToken(req) {
-    const token = parseCookies(req.headers.get('Cookie'))[SESSION_COOKIE];
-    return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
-}
-
 /**
- * Issues a fresh session (never reuses one the browser sent, so a planted
- * cookie can't be "upgraded") and deletes the session it replaces. The session
- * is bound to the account's password version: with `pwVer` it is only created
- * if the password hasn't changed since it was checked (returns null otherwise).
- * Keeps at most MAX_SESSIONS per account (newest first).
+ * Issues a fresh session for the link `linkId` (never reuses one the browser
+ * sent, so a planted cookie can't be "upgraded") and deletes the session it
+ * replaces. Only created while the link still exists (returns null otherwise).
+ * Keeps at most MAX_SESSIONS per link (newest first).
  */
-async function createSession(req, db, tag, now, pwVer = null) {
-    const old = cookieToken(req);
+async function createSession(req, db, linkId, now) {
+    const old = cookieValue(req, SESSION_COOKIE);
     const token = randomToken(32);
     const stmts = [];
-    if (old) stmts.push(db.prepare('DELETE FROM sessions WHERE id_hash = ?').bind(await sha256Hex(old)));
-    stmts.push(db.prepare(`INSERT INTO sessions (id_hash, tag, pw_ver, created, expires, last_seen)
-        SELECT ?, tag, pw_ver, ?, ?, ? FROM users WHERE tag = ? AND (? IS NULL OR pw_ver = ?)`)
-        .bind(await sha256Hex(token), now, now + SESSION_IDLE, now, tag, pwVer, pwVer));
-    stmts.push(db.prepare(`DELETE FROM sessions WHERE tag = ? AND id_hash NOT IN (
-        SELECT id_hash FROM sessions WHERE tag = ? ORDER BY created DESC, last_seen DESC LIMIT ${MAX_SESSIONS})`).bind(tag, tag));
+    if (old) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(old)));
+    stmts.push(db.prepare(`INSERT INTO auth_sessions (id_hash, link_id, created, expires, last_seen)
+        SELECT ?, link_id, ?, ?, ? FROM discord_links WHERE link_id = ?`)
+        .bind(await sha256Hex(token), now, now + SESSION_IDLE, now, linkId));
+    stmts.push(db.prepare(`DELETE FROM auth_sessions WHERE link_id = ? AND id_hash NOT IN (
+        SELECT id_hash FROM auth_sessions WHERE link_id = ? ORDER BY created DESC, last_seen DESC LIMIT ${MAX_SESSIONS})`).bind(linkId, linkId));
     const results = await db.batch(stmts);
     if ((results[old ? 1 : 0]?.meta?.changes ?? 0) !== 1) return null;
-    return sessionCookie(token, Math.floor(SESSION_MAX / 1000));
+    return sessionCookie(token);
 }
 
-/** The signed-in user's session row ({ tag, id_hash, ... }) or null. */
+/** The signed-in user's session joined with its link ({ id_hash, link_id, tag, name, discord_name, ... }) or null. */
 async function sessionRow(req, env, now) {
-    const token = cookieToken(req);
+    const token = cookieValue(req, SESSION_COOKIE);
     if (!token) return null;
     const db = env.DB;
     const id = await sha256Hex(token);
-    // The password version must still match: a reset ends every older session.
-    const row = await db.prepare(`SELECT s.id_hash, s.tag, s.created, s.expires, s.last_seen, u.name
-        FROM sessions s JOIN users u ON u.tag = s.tag AND u.pw_ver = s.pw_ver WHERE s.id_hash = ?`).bind(id).first();
+    // The link must still exist: unlinking or moving the player ends the session.
+    const row = await db.prepare(`SELECT s.id_hash, s.link_id, s.created, s.expires, s.last_seen, l.tag, l.name, l.discord_name
+        FROM auth_sessions s JOIN discord_links l ON l.link_id = s.link_id WHERE s.id_hash = ?`).bind(id).first();
     if (!row) return null;
     if (row.expires <= now) {
-        await db.prepare('DELETE FROM sessions WHERE id_hash = ?').bind(id).run();
+        await db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(id).run();
         return null;
     }
     if (now - row.last_seen > SESSION_TOUCH) {
         const expires = Math.min(now + SESSION_IDLE, row.created + SESSION_MAX);
-        await db.prepare('UPDATE sessions SET last_seen = ?, expires = ? WHERE id_hash = ?').bind(now, expires, id).run();
+        await db.prepare('UPDATE auth_sessions SET last_seen = ?, expires = ? WHERE id_hash = ?').bind(now, expires, id).run();
     }
     return row;
 }
 
 /** { tag, name, role } plus `roleUnconfirmed: true` when the live lookup failed. */
 const publicUser = (tag, name, cur) => ({ tag, name, role: cur.role, ...(cur.unconfirmed ? { roleUnconfirmed: true } : {}) });
+
+/** { user, row } for the signed-in request, or null. */
+async function signedIn(req, env, now) {
+    const row = await sessionRow(req, env, now);
+    if (!row) return null;
+    const cur = await currentRole(env, row.tag, { now });
+    if (cur.source !== 'roster' && cur.name && cur.name !== row.name) {
+        await env.DB.prepare('UPDATE discord_links SET name = ? WHERE tag = ?').bind(cur.name, row.tag).run();
+    }
+    return { user: publicUser(row.tag, cur.name || row.name, cur), row };
+}
 
 /**
  * { tag, name, role } for the signed-in user, or null. `role` is the CURRENT
@@ -428,14 +420,7 @@ const publicUser = (tag, name, cur) => ({ tag, name, role: cur.role, ...(cur.unc
  */
 export async function getSession(req, env) {
     await ensureSchema(env.DB);
-    const now = Date.now();
-    const row = await sessionRow(req, env, now);
-    if (!row) return null;
-    const cur = await currentRole(env, row.tag, { now });
-    if (cur.source !== 'roster' && cur.name && cur.name !== row.name) {
-        await env.DB.prepare('UPDATE users SET name = ? WHERE tag = ?').bind(cur.name, row.tag).run();
-    }
-    return publicUser(row.tag, cur.name || row.name, cur);
+    return (await signedIn(req, env, Date.now()))?.user ?? null;
 }
 
 /**
@@ -454,24 +439,207 @@ export async function requireRole(req, env, roles) {
     throw new HttpError(403, 'Your clan role doesn\'t allow this.');
 }
 
-// ---------- Endpoint handlers ----------
+// ---------- Discord ----------
 
-const ticketFormatOk = (ticket) => typeof ticket === 'string' && /^[A-Za-z0-9_-]{43}$/.test(ticket);
-
-/** The ticket row if `ticket` is valid and unexpired (a read; doesn't use it up). */
-async function findTicket(db, ticket, now) {
-    if (!ticketFormatOk(ticket)) return null;
-    return db.prepare('SELECT id_hash, tag, name, role FROM verify_tickets WHERE id_hash = ? AND expires > ?')
-        .bind(await sha256Hex(ticket), now).first();
+class DiscordError extends Error {
+    constructor(message, timeout = false) { super(message); this.name = 'DiscordError'; this.timeout = timeout; }
 }
 
-/** Atomically uses up a ticket; false if it expired or another request got it first. */
-async function consumeTicket(db, idHash, now) {
-    const r = await db.prepare('DELETE FROM verify_tickets WHERE id_hash = ? AND expires > ?').bind(idHash, now).run();
-    return (r?.meta?.changes ?? 0) === 1;
+const isAbort = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError';
+
+/** fetch() + read within DISCORD_TIMEOUT_MS. Errors never include tokens, codes or the secret. */
+async function discordFetch(url, init, what, read) {
+    try {
+        const res = await fetch(url, { ...init, signal: AbortSignal.timeout(DISCORD_TIMEOUT_MS) });
+        return await read(res);
+    } catch (e) {
+        if (e instanceof DiscordError) throw e;
+        if (isAbort(e)) throw new DiscordError(`Discord ${what} timed out`, true);
+        throw new DiscordError(`Discord ${what} failed (${e?.name || 'error'})`);
+    }
 }
 
-const badTicket = () => new HttpError(400, 'Your verification expired. Verify your player again with a fresh API token.', { code: 'ticket' });
+/**
+ * Exchanges the authorization code (with the PKCE verifier) and reads the
+ * Discord user: { id, username }. The access token is only held in this
+ * function and never stored or logged.
+ */
+async function discordIdentity(cfg, code, verifier) {
+    const body = new URLSearchParams({
+        client_id: cfg.clientId,
+        client_secret: cfg.secret,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: cfg.redirectUri,
+        code_verifier: verifier
+    });
+    const accessToken = await discordFetch(DISCORD_TOKEN, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body
+    }, 'token exchange', async (res) => {
+        const data = await res.json().catch(e => { if (isAbort(e)) throw e; return null; });
+        // Only Discord's short error code is kept (e.g. invalid_grant), never the body.
+        const reason = typeof data?.error === 'string' ? data.error.replace(/[^a-z_]/gi, '').slice(0, 40) : '';
+        if (!res.ok) throw new DiscordError(`Discord token exchange ${res.status}${reason ? ` (${reason})` : ''}`);
+        if (typeof data?.access_token !== 'string' || !data.access_token) throw new DiscordError('Discord token exchange: no access token');
+        return data.access_token;
+    });
+    return discordFetch(DISCORD_ME, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' }
+    }, 'user lookup', async (res) => {
+        if (!res.ok) throw new DiscordError(`Discord user lookup ${res.status}`);
+        const me = await res.json().catch(e => { if (isAbort(e)) throw e; return null; });
+        if (typeof me?.id !== 'string' || !SNOWFLAKE_RE.test(me.id)) throw new DiscordError('Discord user lookup: no user id');
+        const username = typeof me.username === 'string' ? me.username.slice(0, 40) : '';
+        return { id: me.id, username };
+    });
+}
+
+/** Fixed outcome codes the account page knows how to explain. Nothing from the request is ever echoed. */
+const OUTCOMES = new Set(['denied', 'state', 'discord', 'config', 'busy', 'failed']);
+
+/**
+ * A minimal page for a sign-in navigation that went wrong: the real status code,
+ * plus an immediate refresh to the account page, which explains `code`.
+ * Static text only, no scripts or styles (the API's CSP allows neither).
+ */
+function outcomePage(status, code, cookies = []) {
+    if (!OUTCOMES.has(code)) code = 'failed';
+    const target = `/#/account/error/${code}`;
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0;url=${target}"><title>Sign-in</title></head>
+<body><p>Signing in didn't work. <a href="${target}">Back to the site</a></p></body></html>`;
+    const headers = new Headers({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    for (const c of cookies) headers.append('Set-Cookie', c);
+    return new Response(html, { status, headers });
+}
+
+/** 302 to a path of this site, or to the configured origin (never to anything from the request). */
+function redirect(location, cookies = []) {
+    const headers = new Headers({ Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+    for (const c of cookies) headers.append('Set-Cookie', c);
+    return new Response(null, { status: 302, headers });
+}
+
+/**
+ * GET /api/auth/discord/start?return=#/route -> 302 to Discord's authorize page.
+ * Stores SHA-256(state) with the PKCE verifier and the return route (10 min),
+ * and puts the state in a Lax __Host- cookie. At most OAUTH_PENDING_IP pending
+ * starts per IP bucket and OAUTH_PENDING_GLOBAL site-wide, checked in the same
+ * INSERT (one D1 write per start; a refused start writes nothing).
+ */
+async function discordStart(req, env, now) {
+    const cfg = discordConfig(env);
+    if (!cfg) return outcomePage(503, 'config');
+    const url = new URL(req.url);
+    const returnTo = safeReturn(url.searchParams.get('return'));
+    // The state cookie has to be on the origin Discord sends the user back to.
+    if (url.origin !== cfg.origin) return redirect(`${cfg.origin}/api/auth/discord/start?return=${encodeURIComponent(returnTo)}`);
+
+    const db = env.DB;
+    const state = randomToken(32);
+    const verifier = randomToken(32);
+    const ipKey = await limitKey('ip', ipBucket(clientIp(req)));
+    const r = await db.prepare(`INSERT INTO oauth_states (id_hash, verifier, return_to, ip_key, created, expires)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6
+        WHERE (SELECT COUNT(*) FROM oauth_states WHERE ip_key = ?4 AND expires > ?5) < ?7
+          AND (SELECT COUNT(*) FROM oauth_states WHERE expires > ?5) < ?8`)
+        .bind(await sha256Hex(state), verifier, returnTo, ipKey, now, now + STATE_TTL, OAUTH_PENDING_IP, OAUTH_PENDING_GLOBAL).run();
+    if ((r?.meta?.changes ?? 0) !== 1) {
+        const mine = await db.prepare('SELECT COUNT(*) AS n FROM oauth_states WHERE ip_key = ? AND expires > ?').bind(ipKey, now).first();
+        return outcomePage((mine?.n ?? 0) >= OAUTH_PENDING_IP ? 429 : 503, 'busy');
+    }
+    const authorize = new URL(DISCORD_AUTHORIZE);
+    authorize.search = new URLSearchParams({
+        response_type: 'code',
+        client_id: cfg.clientId,
+        scope: 'identify',
+        redirect_uri: cfg.redirectUri,
+        state,
+        code_challenge: await pkceChallenge(verifier),
+        code_challenge_method: 'S256',
+        // Skips Discord's consent screen for someone who already authorised the app.
+        prompt: 'none'
+    }).toString();
+    return redirect(authorize.href, [oauthCookie(state)]);
+}
+
+/**
+ * GET /api/auth/discord/callback?code&state (or ?error&state) from Discord.
+ * The state must equal the browser's cookie (constant time), exist and be
+ * unexpired; it is used up before anything else happens. Then the code is
+ * exchanged with the stored PKCE verifier. A linked Discord account gets a
+ * session and goes back to where it started; an unlinked one gets a link
+ * ticket (10 min) and goes to the account page to link a player.
+ */
+async function discordCallback(req, env, now) {
+    const clear = clearOauthCookie();
+    const cfg = discordConfig(env);
+    if (!cfg) return outcomePage(503, 'config', [clear]);
+    const db = env.DB;
+    const q = new URL(req.url).searchParams;
+    const state = q.get('state') || '';
+    const browserState = cookieValue(req, OAUTH_COOKIE);
+    if (!TOKEN_RE.test(state) || !browserState || !timingSafeEqual(enc.encode(state), enc.encode(browserState))) {
+        return outcomePage(400, 'state', [clear]);
+    }
+    const idHash = await sha256Hex(state);
+    const row = await db.prepare('SELECT verifier, return_to FROM oauth_states WHERE id_hash = ? AND expires > ?').bind(idHash, now).first();
+    if (!row) return outcomePage(400, 'state', [clear]);
+    // Single use: only the request that deletes the row goes on.
+    const used = await db.prepare('DELETE FROM oauth_states WHERE id_hash = ? AND expires > ?').bind(idHash, now).run();
+    if ((used?.meta?.changes ?? 0) !== 1) return outcomePage(400, 'state', [clear]);
+
+    const error = q.get('error');
+    if (error) return error === 'access_denied' ? redirect('/#/account/error/denied', [clear]) : outcomePage(502, 'discord', [clear]);
+    const code = q.get('code') || '';
+    if (!CODE_RE.test(code)) return outcomePage(400, 'discord', [clear]);
+
+    let who;
+    try {
+        who = await discordIdentity(cfg, code, row.verifier);
+    } catch (e) {
+        console.error('discord sign-in failed', e instanceof DiscordError ? e.message : e?.name);
+        return outcomePage(e?.timeout ? 504 : 502, 'discord', [clear]);
+    }
+
+    const link = await db.prepare('SELECT link_id, discord_name FROM discord_links WHERE discord_id = ?').bind(who.id).first();
+    if (link) {
+        if (link.discord_name !== who.username) {
+            await db.prepare('UPDATE discord_links SET discord_name = ?, updated = ? WHERE link_id = ?').bind(who.username, now, link.link_id).run();
+        }
+        const session = await createSession(req, db, link.link_id, now);
+        if (!session) return outcomePage(409, 'failed', [clear]);
+        return redirect(`/${safeReturn(row.return_to)}`, [clear, clearLinkCookie(), session]);
+    }
+
+    // Not linked yet: whoever was signed in in this browser is signed out, and
+    // this Discord account gets one pending link ticket.
+    const ticket = randomToken(32);
+    const stmts = [];
+    const oldSession = cookieValue(req, SESSION_COOKIE);
+    if (oldSession) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(oldSession)));
+    stmts.push(db.prepare('DELETE FROM link_tickets WHERE discord_id = ?').bind(who.id));
+    stmts.push(db.prepare('INSERT INTO link_tickets (id_hash, discord_id, discord_name, return_to, created, expires) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(await sha256Hex(ticket), who.id, who.username, safeReturn(row.return_to), now, now + LINK_TTL));
+    await db.batch(stmts);
+    const cookies = [clear, linkCookie(ticket)];
+    if (oldSession) cookies.push(clearSessionCookie());
+    return redirect('/#/account', cookies);
+}
+
+// ---------- Linking a player ----------
+
+/** The pending link ticket of this browser, if valid and unexpired (a read; doesn't use it up). */
+async function findLinkTicket(req, db, now) {
+    const token = cookieValue(req, LINK_COOKIE);
+    if (!token) return null;
+    return db.prepare('SELECT id_hash, discord_id, discord_name, return_to, expires FROM link_tickets WHERE id_hash = ? AND expires > ?')
+        .bind(await sha256Hex(token), now).first();
+}
+
+const badTicket = () => new HttpError(401, 'Your Discord sign-in expired. Sign in with Discord again.', { code: 'link' });
 
 /** Is `tag` on the latest roster snapshot? (A local read; no upstream call.) */
 async function onLatestRoster(db, tag) {
@@ -479,8 +647,20 @@ async function onLatestRoster(db, tag) {
         .bind(tag).first());
 }
 
-/** POST /api/auth/verify { tag, token } -> { ticket, tag, name, role, hasAccount, expiresIn } */
-async function verify(req, env, now) {
+/**
+ * POST /api/auth/link { tag, token } (with the link ticket cookie from the
+ * Discord callback) -> links the player to this Discord account and signs in:
+ * { user, discordUsername, moved, returnTo }.
+ *
+ * The in-game token is checked like this: format, a pending ticket, the latest
+ * roster (local), then the rate limits are reserved (per IP bucket and
+ * site-wide), a LIVE lookup confirms the player is in the clan (before the
+ * one-time token is spent), and finally Clash of Clans' verifytoken. The ticket
+ * is used up only after that succeeds, so a typo doesn't cost a new Discord
+ * sign-in. A player linked to another Discord account is moved here, and that
+ * account's sessions end.
+ */
+async function link(req, env, now) {
     const db = env.DB;
     const body = await readJson(req);
     const tag = normalizeTag(body.tag);
@@ -488,12 +668,17 @@ async function verify(req, env, now) {
     const token = typeof body.token === 'string' ? body.token.trim() : '';
     if (!API_TOKEN_RE.test(token)) throw new HttpError(400, 'That isn\'t a valid API token. Copy it from the game\'s settings.', { field: 'token' });
 
-    // Cheap local check first: only players on the clan's latest roster can have an account.
+    const ticket = await findLinkTicket(req, db, now);
+    if (!ticket) throw badTicket();
+    const already = await db.prepare('SELECT tag FROM discord_links WHERE discord_id = ?').bind(ticket.discord_id).first();
+    if (already) throw new HttpError(409, `This Discord account is already linked to ${already.tag}. Sign in again to use it, or unlink it first.`, { code: 'linked' });
+
+    // Cheap local check first: only players on the clan's latest roster can link.
     if (!(await onLatestRoster(db, tag))) {
-        throw new HttpError(403, 'That player isn\'t on the clan\'s roster. Only clan members can have an account. If you joined in the last hour, try again after the next hourly update.', { field: 'tag' });
+        throw new HttpError(403, 'That player isn\'t on the clan\'s roster. Only clan members can link a player. If you joined in the last hour, try again after the next hourly update.', { field: 'tag' });
     }
     let api;
-    try { api = new CocApi(env); } catch { throw new HttpError(503, 'Verification isn\'t available right now.'); }
+    try { api = new CocApi(env); } catch { throw new HttpError(503, 'Checking players isn\'t available right now.'); }
 
     // Reserve the attempt before any upstream call. Site-wide budget first as a
     // read (refusing costs no write), then per IP bucket, then the budget itself.
@@ -506,7 +691,7 @@ async function verify(req, env, now) {
     // doesn't use up the player's one-time in-game token).
     const cur = await currentRole(env, tag, { now, fresh: true });
     if (cur.unconfirmed) throw roleUnavailable();
-    if (!cur.role) throw new HttpError(403, 'That player isn\'t in the clan. Only clan members can have an account.', { field: 'tag' });
+    if (!cur.role) throw new HttpError(403, 'That player isn\'t in the clan. Only clan members can link a player.', { field: 'tag' });
 
     let status;
     try {
@@ -521,141 +706,90 @@ async function verify(req, env, now) {
         throw new HttpError(400, 'That API token doesn\'t match this player. It changes after each use, so copy a fresh one.', { field: 'token' });
     }
 
-    const ticket = randomToken(32);
-    await db.prepare('INSERT INTO verify_tickets (id_hash, tag, name, role, created, expires) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(await sha256Hex(ticket), tag, cur.name, cur.role, now, now + TICKET_TTL).run();
-    const hasAccount = !!(await db.prepare('SELECT 1 AS x FROM users WHERE tag = ?').bind(tag).first());
-    return { status: 200, body: { ticket, tag, name: cur.name, role: cur.role, hasAccount, expiresIn: TICKET_TTL / 1000 } };
-}
+    // Ownership proven. Use up the ticket (another tab may have got there first).
+    const consumed = await db.prepare('DELETE FROM link_tickets WHERE id_hash = ? AND expires > ?').bind(ticket.id_hash, now).run();
+    if ((consumed?.meta?.changes ?? 0) !== 1) throw badTicket();
 
-const emailTaken = () => new HttpError(409,
-    'That email is already used by another account. To try a different email, verify your player again with a fresh API token.',
-    { field: 'email', code: 'reverify' });
-
-/**
- * POST /api/auth/register { ticket, email, password } -> signed in
- *
- * Answers that reveal nothing about other accounts (bad email format, weak
- * password, "this player already has an account" - already shown by verify)
- * leave the ticket usable. Everything after that consumes the ticket FIRST, so
- * "email already used" costs a fresh in-game token: one ticket = one probe.
- */
-async function register(req, env, now) {
-    const db = env.DB;
-    const body = await readJson(req);
-    const email = normalizeEmail(body.email);
-    if (!email) throw new HttpError(400, 'Enter a valid email address.', { field: 'email' });
-    const problem = passwordProblem(body.password, email);
-    if (problem) throw new HttpError(400, problem, { field: 'password' });
-
-    const t = await findTicket(db, body.ticket, now);
-    if (!t) throw badTicket();
-    if (await db.prepare('SELECT 1 AS x FROM users WHERE tag = ?').bind(t.tag).first()) {
-        throw new HttpError(409, 'This player already has an account. Sign in, or use "Forgot password" to set a new password.', { code: 'hasAccount' });
-    }
-    if (!(await consumeTicket(db, t.id_hash, now))) throw badTicket();
-    if (await db.prepare('SELECT 1 AS x FROM users WHERE email = ?').bind(email).first()) throw emailTaken();
-
-    const pw = await hashPassword(body.password, pbkdf2Iterations(env));
+    const previous = await db.prepare('SELECT discord_id FROM discord_links WHERE tag = ?').bind(tag).first();
+    const linkId = randomToken(16);
     try {
-        await db.prepare(`INSERT INTO users (tag, email, name, pw_alg, pw_iter, pw_salt, pw_hash, pw_ver, created, updated)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`).bind(t.tag, email, t.name, pw.alg, pw.iterations, pw.salt, pw.hash, now, now).run();
+        // One transaction: the old link of this player (and its sessions) goes, the new one is added.
+        // UNIQUE(discord_id) rolls it all back if this Discord account got linked meanwhile.
+        await db.batch([
+            db.prepare('DELETE FROM auth_sessions WHERE link_id IN (SELECT link_id FROM discord_links WHERE tag = ?)').bind(tag),
+            db.prepare('DELETE FROM discord_links WHERE tag = ?').bind(tag),
+            db.prepare(`INSERT INTO discord_links (tag, discord_id, discord_name, name, link_id, created, updated)
+                VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(tag, ticket.discord_id, ticket.discord_name, cur.name, linkId, now, now)
+        ]);
     } catch (e) {
-        if (/UNIQUE|constraint/i.test(String(e.message))) {
-            if (/email/i.test(String(e.message))) throw emailTaken();
-            throw new HttpError(409, 'This player already has an account. Sign in, or use "Forgot password" to set a new password.', { code: 'reverify' });
+        if (/UNIQUE|constraint/i.test(String(e?.message))) {
+            throw new HttpError(409, 'This Discord account was just linked to another player. Sign in again.', { code: 'linked' });
         }
         throw e;
     }
-    const cookie = await createSession(req, db, t.tag, now);
-    return { status: 201, body: { user: { tag: t.tag, name: t.name, role: t.role } }, cookie };
+    const session = await createSession(req, db, linkId, now);
+    if (!session) throw new HttpError(409, 'The link changed while signing in. Sign in again.', { code: 'link' });
+    return {
+        status: 201,
+        body: {
+            user: { tag, name: cur.name, role: cur.role },
+            discordUsername: ticket.discord_name,
+            moved: !!previous && previous.discord_id !== ticket.discord_id,
+            returnTo: safeReturn(ticket.return_to)
+        },
+        cookies: [session, clearLinkCookie()]
+    };
 }
 
-/**
- * POST /api/auth/login { email, password } -> signed in
- *
- * Every password check is counted BEFORE hashing (so a burst of parallel
- * requests, or a request killed mid-hash, still counts) per (account, IP
- * bucket), per IP bucket, per account overall (high) and site-wide. A
- * successful sign-in gives its reservations back.
- */
-async function login(req, env, now) {
-    const db = env.DB;
-    const body = await readJson(req);
-    const email = normalizeEmail(body.email);
-    const password = typeof body.password === 'string' ? body.password : '';
-    const wrong = () => new HttpError(401, 'Email or password is wrong.');
-    if (!email || !password || password.length > PW_MAX * 4) throw wrong();   // no hashing, nothing to count
+// ---------- Other endpoints ----------
 
-    const ipKey = await limitKey('ip', ipBucket(clientIp(req)));
-    const emailKey = await limitKey('email', email);
-    if (await peek(db, 'login-global', 'all', now) >= LIMITS['login-global']) throw busy(now);
-    if (!(await reserve(db, 'login', emailKey, now, { sub: ipKey, totalLimit: LIMITS['login-email'] }))) {
-        if (await peek(db, 'login', emailKey, now, ipKey) >= LIMITS.login) throw tooMany(now);
-        throw tooMany(now, 'Too many sign-in attempts for this account. Use "Forgot password" to sign in now, or wait.');
+/** GET /api/auth/me -> { user, discordUsername?, link?, signIn } */
+async function me(req, env, now) {
+    const s = await signedIn(req, env, now);
+    const body = { user: s?.user ?? null, signIn: !!discordConfig(env) };
+    if (s) body.discordUsername = s.row.discord_name || null;
+    else {
+        const t = await findLinkTicket(req, env.DB, now);
+        if (t) body.link = { discordUsername: t.discord_name || null, expiresIn: Math.max(0, Math.floor((t.expires - now) / 1000)) };
     }
-    if (!(await reserve(db, 'login-ip', ipKey, now))) throw tooMany(now);
-    if (!(await reserve(db, 'login-global', 'all', now))) throw busy(now);
-
-    const iterations = pbkdf2Iterations(env);
-    const user = await db.prepare('SELECT tag, name, pw_alg, pw_iter, pw_salt, pw_hash, pw_ver FROM users WHERE email = ?').bind(email).first();
-    const ok = await verifyPassword(password, user || dummyUser(iterations)) && !!user;
-    if (!ok) throw wrong();
-
-    await db.batch(refundStmts(db, now, [['login', emailKey, ipKey], ['login-ip', ipKey], ['login-global', 'all']]));
-    if (!(await reserve(db, 'login-ok', await limitKey('tag', user.tag), now))) {
-        throw tooMany(now, 'You\'ve signed in too many times recently.');
-    }
-    // Upgrade the stored hash when PBKDF2_ITERATIONS changed (only if the password is still the one just checked).
-    if (user.pw_iter !== iterations || user.pw_alg !== PBKDF2_ALG) {
-        const pw = await hashPassword(password, iterations);
-        await db.prepare(`UPDATE users SET pw_alg = ?, pw_iter = ?, pw_salt = ?, pw_hash = ?
-            WHERE tag = ? AND pw_ver = ? AND pw_hash = ?`).bind(pw.alg, pw.iterations, pw.salt, pw.hash, user.tag, user.pw_ver, user.pw_hash).run();
-    }
-    // Only if the password hasn't been reset since it was checked.
-    const cookie = await createSession(req, db, user.tag, now, user.pw_ver);
-    if (!cookie) throw wrong();
-    const cur = await currentRole(env, user.tag, { now });
-    return { status: 200, body: { user: publicUser(user.tag, cur.name || user.name, cur) }, cookie };
+    return { status: 200, body };
 }
 
-/** POST /api/auth/logout -> deletes this session */
+/** POST /api/auth/logout -> ends this session (and a pending link) in this browser. */
 async function logout(req, env) {
-    const token = cookieToken(req);
-    if (token) {
-        await env.DB.prepare('DELETE FROM sessions WHERE id_hash = ?').bind(await sha256Hex(token)).run();
-    }
-    return { status: 200, body: { ok: true }, cookie: clearSessionCookie() };
-}
-
-/**
- * POST /api/auth/reset { ticket, password } -> new password, every other session
- * ended (the password version changes), signed in. Not subject to sign-in limits.
- */
-async function reset(req, env, now) {
     const db = env.DB;
-    const body = await readJson(req);
-    const t = await findTicket(db, body.ticket, now);
-    if (!t) throw badTicket();
-    const user = await db.prepare('SELECT tag, email FROM users WHERE tag = ?').bind(t.tag).first();
-    if (!user) throw new HttpError(404, 'This player doesn\'t have an account yet. Create one instead.', { code: 'noAccount' });
-    const problem = passwordProblem(body.password, user.email);
-    if (problem) throw new HttpError(400, problem, { field: 'password' });
-
-    if (!(await consumeTicket(db, t.id_hash, now))) throw badTicket();
-    const pw = await hashPassword(body.password, pbkdf2Iterations(env));
-    await db.batch([
-        db.prepare('UPDATE users SET pw_alg = ?, pw_iter = ?, pw_salt = ?, pw_hash = ?, pw_ver = pw_ver + 1, updated = ? WHERE tag = ?')
-            .bind(pw.alg, pw.iterations, pw.salt, pw.hash, now, t.tag),
-        db.prepare('DELETE FROM sessions WHERE tag = ?').bind(t.tag),
-        // Lifts the per-account sign-in limit.
-        db.prepare("DELETE FROM auth_limits WHERE scope = 'login' AND key = ?").bind(await limitKey('email', user.email))
-    ]);
-    const cookie = await createSession(req, db, t.tag, now);
-    return { status: 200, body: { user: { tag: t.tag, name: t.name, role: t.role } }, cookie };
+    const stmts = [];
+    const s = cookieValue(req, SESSION_COOKIE);
+    if (s) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(s)));
+    const t = cookieValue(req, LINK_COOKIE);
+    if (t) stmts.push(db.prepare('DELETE FROM link_tickets WHERE id_hash = ?').bind(await sha256Hex(t)));
+    if (stmts.length) await db.batch(stmts);
+    return { status: 200, body: { ok: true }, cookies: [clearSessionCookie(), clearLinkCookie()] };
 }
 
-const HANDLERS = { verify, register, login, logout, reset };
+/** POST /api/auth/logout-all -> ends every session of this account, on every device. */
+async function logoutAll(req, env, now) {
+    const row = await sessionRow(req, env, now);
+    if (!row) throw new HttpError(401, 'Sign in first.');
+    await env.DB.prepare('DELETE FROM auth_sessions WHERE link_id = ?').bind(row.link_id).run();
+    return { status: 200, body: { ok: true }, cookies: [clearSessionCookie()] };
+}
+
+/** POST /api/auth/unlink -> removes the Discord link of this player and ends all its sessions. */
+async function unlink(req, env, now) {
+    const row = await sessionRow(req, env, now);
+    if (!row) throw new HttpError(401, 'Sign in first.');
+    const db = env.DB;
+    await db.batch([
+        db.prepare('DELETE FROM auth_sessions WHERE link_id = ?').bind(row.link_id),
+        db.prepare('DELETE FROM discord_links WHERE link_id = ?').bind(row.link_id)
+    ]);
+    return { status: 200, body: { ok: true }, cookies: [clearSessionCookie()] };
+}
+
+/** GET navigations that answer with redirects or a page (not JSON). */
+const NAV_HANDLERS = { 'discord/start': discordStart, 'discord/callback': discordCallback };
+const POST_HANDLERS = { link, logout, 'logout-all': logoutAll, unlink };
 
 const authHeaders = (extra = {}) => ({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra });
 
@@ -669,25 +803,40 @@ export function errorResponse(e) {
     return new Response(JSON.stringify(body), { status, headers });
 }
 
+function jsonResult({ status, body, cookies = [] }) {
+    const headers = new Headers(authHeaders());
+    for (const c of cookies) headers.append('Set-Cookie', c);
+    return new Response(JSON.stringify(body), { status, headers });
+}
+
 /** Routes /api/auth/<name>. Returns a Response. */
 export async function handleAuth(req, env, name) {
+    const nav = Object.hasOwn(NAV_HANDLERS, name) ? NAV_HANDLERS[name] : null;
+    if (nav) {
+        if (req.method !== 'GET') {
+            return new Response(JSON.stringify({ error: 'Method not allowed.' }), { status: 405, headers: authHeaders({ Allow: 'GET' }) });
+        }
+        try {
+            await ensureSchema(env.DB);
+            return await nav(req, env, Date.now());
+        } catch (e) {
+            console.error('sign-in error', e?.name, e?.message);
+            return outcomePage(500, 'failed', [clearOauthCookie()]);
+        }
+    }
     try {
         await ensureSchema(env.DB);
         if (name === 'me') {
             if (!isSafeMethod(req.method)) throw new HttpError(405, 'Method not allowed.');
-            const user = await getSession(req, env);
-            return new Response(JSON.stringify({ user }), { headers: authHeaders() });
+            return jsonResult(await me(req, env, Date.now()));
         }
-        const handler = Object.hasOwn(HANDLERS, name) ? HANDLERS[name] : null;
+        const handler = Object.hasOwn(POST_HANDLERS, name) ? POST_HANDLERS[name] : null;
         if (!handler) throw new HttpError(404, 'Not found.');
         if (req.method !== 'POST') {
             return new Response(JSON.stringify({ error: 'Method not allowed.' }), { status: 405, headers: authHeaders({ Allow: 'POST' }) });
         }
         checkCsrf(req);
-        const { status, body, cookie } = await handler(req, env, Date.now());
-        const headers = new Headers(authHeaders());
-        if (cookie) headers.append('Set-Cookie', cookie);
-        return new Response(JSON.stringify(body), { status, headers });
+        return jsonResult(await handler(req, env, Date.now()));
     } catch (e) {
         return errorResponse(e);
     }
@@ -696,12 +845,14 @@ export async function handleAuth(req, env, name) {
 /** Deletes expired auth rows (run from the hourly cron). */
 export async function cleanupAuth(db, now = Date.now()) {
     await db.batch([
-        db.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
-        // Sessions from before a password reset (or of deleted accounts).
-        db.prepare('DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.tag = sessions.tag AND u.pw_ver = sessions.pw_ver)'),
-        db.prepare('DELETE FROM verify_tickets WHERE expires <= ?').bind(now),
+        db.prepare('DELETE FROM auth_sessions WHERE expires <= ?').bind(now),
+        // Sessions of links that were removed or moved.
+        db.prepare('DELETE FROM auth_sessions WHERE NOT EXISTS (SELECT 1 FROM discord_links l WHERE l.link_id = auth_sessions.link_id)'),
+        db.prepare('DELETE FROM link_tickets WHERE expires <= ?').bind(now),
+        db.prepare('DELETE FROM oauth_states WHERE expires <= ?').bind(now),
         db.prepare('DELETE FROM auth_limits WHERE win < ?').bind(windowOf(now)),
-        db.prepare('DELETE FROM role_cache WHERE checked <= ?').bind(now - DAY)
+        // Roles are only trusted for ROLE_TTL, so older entries go (at most about an hour after the lookup).
+        db.prepare('DELETE FROM role_cache WHERE checked <= ?').bind(now - ROLE_TTL)
     ]);
 }
 

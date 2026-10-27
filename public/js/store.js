@@ -22,6 +22,10 @@ export const store = {
     // 'unloaded' | 'loading' | 'ok' | 'signedOut' | 'forbidden' (signed in, not a clan member) | 'error'
     warPlansState: 'unloaded',
     session: null,     // { tag, name, role } when signed in (role: current clan role, null if not in the clan)
+    // Sign-in state from /api/auth/me: whether Discord sign-in is set up, the signed-in user's Discord
+    // username, and a pending link (signed in with Discord, player not linked yet): { discordUsername, expiresIn }.
+    auth: { signIn: true, discordUsername: null, link: null },
+    returnTo: null,    // the page to come back to after signing in (a "#/..." route)
     loaded: false
 };
 
@@ -119,12 +123,18 @@ export async function loadAll() {
     return store;
 }
 
-/** The signed-in user, or null. Never cached. */
+/** The signed-in user, or null (and updates store.auth). Never cached. */
 export async function loadSession() {
     try {
         const res = await fetch('api/auth/me', { cache: 'no-store', credentials: 'same-origin' });
         if (!res.ok) return null;
-        return (await res.json()).user || null;
+        const data = await res.json();
+        store.auth = {
+            signIn: data.signIn !== false,
+            discordUsername: data.discordUsername || null,
+            link: data.link && !data.user ? { ...data.link, expiresAt: Date.now() + (data.link.expiresIn || 0) * 1000 } : null
+        };
+        return data.user || null;
     } catch (e) {
         console.error('Could not load the session', e);
         return null;

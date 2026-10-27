@@ -1,20 +1,34 @@
 /**
- * Clan accounts: sign in, create an account, reset a forgotten password.
- * Routes: #/account (sign in, or your account when signed in),
- *         #/account/create, #/account/forgot
+ * Clan accounts: Sign in with Discord, link your player, your account.
+ * Routes: #/account (sign in, the link step, or your account when signed in),
+ *         #/account/error/<code> (the Worker sends you here when a Discord sign-in fails)
  *
- * Creating an account and resetting a password both start by proving you own
- * the player: tag + the in-game API token, checked by the Worker with Clash of
- * Clans (via the RoyaleAPI proxy). That returns a short-lived ticket used for the
- * second step. A ticket is used up by any answer about the email, so "email
- * already used" sends the user back to step 1.
+ * Signing in is a redirect to Discord and back (the Worker handles it). The first
+ * time, a Discord account isn't linked to a player yet: the Worker then remembers
+ * the Discord account for 10 minutes (an HttpOnly cookie) and this page asks for
+ * the player tag and the in-game API token, which the Worker checks with Clash of
+ * Clans (via the RoyaleAPI proxy) once. After that, Discord alone signs you in.
  */
 import { store, apiPost } from '../store.js';
 import { esc, roleNames, icons } from '../util.js';
 
-// Ticket flow state survives re-renders (theme toggle) but not a page reload.
-let flow = null;      // { mode: 'create' | 'forgot', ticket, tag, name, role, hasAccount, expiresAt }
-let flash = '';       // one-time success message on the account page
+let flash = '';          // one-time success message
+let flashError = '';     // one-time error message (failed Discord sign-in)
+let confirmUnlink = false;
+
+/** Explanations for the Worker's fixed sign-in outcome codes. */
+const SIGN_IN_ERRORS = {
+    denied: 'Signing in was cancelled at Discord. Nothing was changed.',
+    state: 'That sign-in expired or was already used. Start again with the button below.',
+    discord: 'Couldn\'t finish signing in with Discord. Try again in a minute.',
+    config: 'Sign-in isn\'t set up yet on this site.',
+    busy: 'Too many sign-ins right now. Try again in a few minutes.',
+    failed: 'Signing in didn\'t work. Try again.'
+};
+
+/** Same rule as the Worker: only "#/..." routes of this site. */
+const RETURN_RE = /^#\/[A-Za-z0-9\-._~/%]{0,200}$/;
+const safeReturn = (r) => typeof r === 'string' && RETURN_RE.test(r) ? r : '#/account';
 
 /**
  * Records the new signed-in user and tells the app shell (header, and the
@@ -23,11 +37,17 @@ let flash = '';       // one-time success message on the account page
 export function sessionChanged(user, message = '', rerender = true) {
     store.session = user;
     flash = message;
+    confirmUnlink = false;
     window.dispatchEvent(new CustomEvent('session-change', { detail: { rerender } }));
+}
+
+function signedOutState() {
+    store.auth = { ...store.auth, discordUsername: null, link: null };
 }
 
 export async function signOut() {
     await apiPost('api/auth/logout');
+    signedOutState();
     sessionChanged(null, location.hash.startsWith('#/account') ? 'You\'re signed out.' : '');
 }
 
@@ -39,13 +59,17 @@ function roleBadge(s) {
     return s.role ? `<span class="badge gold">${esc(roleLabel(s.role))}</span>` : '<span class="badge warn">Not in the clan</span>';
 }
 
-export function render(root, { mode }) {
-    if (mode !== 'create' && mode !== 'forgot') mode = '';
-    if (flow && (flow.mode !== mode || Date.now() > flow.expiresAt)) flow = null;
-
-    if (!mode && store.session) return renderProfile(root);
-    if (!mode) return renderSignIn(root);
-    return flow ? renderStep2(root) : renderVerify(root, mode);
+export function render(root, { mode, arg }) {
+    if (mode === 'error') {
+        flashError = SIGN_IN_ERRORS[Object.hasOwn(SIGN_IN_ERRORS, arg) ? arg : 'failed'];
+        // Reloading the page shouldn't show the error again.
+        history.replaceState(null, '', '#/account');
+    }
+    const link = store.auth.link;
+    if (link && Date.now() > link.expiresAt) store.auth = { ...store.auth, link: null };
+    if (store.session) return renderProfile(root);
+    if (store.auth.link) return renderLink(root);
+    return renderSignIn(root);
 }
 
 // ---------- Shared bits ----------
@@ -55,6 +79,13 @@ const page = (title, sub, body) => `
         <div class="page-head"><div><h1 class="page-title" tabindex="-1">${title}</h1>${sub ? `<p class="page-sub">${sub}</p>` : ''}</div></div>
         ${body}
     </div>`;
+
+function messages() {
+    const ok = flash, err = flashError;
+    flash = ''; flashError = '';
+    return (ok ? `<p class="form-ok" role="status">${esc(ok)}</p>` : '')
+        + (err ? `<p class="form-error" role="alert">${esc(err)}</p>` : '');
+}
 
 const field = ({ name, label, type = 'text', autocomplete, hint = '', attrs = '' }) => `
     <div class="form-field">
@@ -82,76 +113,42 @@ function showError(form, message, fieldName) {
     }
 }
 
-/** Wires a form: disables the button while `onSubmit(values)` runs, shows its error. */
-function bindForm(root, onSubmit) {
-    const form = root.querySelector('form');
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const btn = form.querySelector('button[type="submit"]');
-        const values = Object.fromEntries(new FormData(form));
-        btn.disabled = true;
-        btn.setAttribute('aria-busy', 'true');
-        try {
-            const err = await onSubmit(values, form);
-            if (err) showError(form, err.message, err.field);
-        } finally {
-            if (btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
-        }
-    });
-    return form;
+/** Disables `btn` while `fn` runs. */
+async function busyWhile(btn, fn) {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    try { return await fn(); } finally {
+        if (btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    }
 }
 
-const switchLinks = (links) => `<p class="auth-links">${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join('')}</p>`;
+// ---------- Signed out: Sign in with Discord ----------
 
-// ---------- Signed in ----------
+const CONSENT = '<p class="note auth-consent">By signing in you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>';
 
-function renderProfile(root) {
-    const s = store.session;
-    const msg = flash; flash = '';
-    root.innerHTML = page('Your account', '', `
-        ${msg ? `<p class="form-ok" role="status">${esc(msg)}</p>` : ''}
-        <section class="card auth-card" aria-labelledby="acct-h">
-            <h2 class="card-title" id="acct-h">${esc(s.name)}</h2>
-            <dl class="auth-facts">
-                <div><dt>Player tag</dt><dd>${esc(s.tag)}</dd></div>
-                <div><dt>Clan role</dt><dd>${roleBadge(s)}</dd></div>
-            </dl>
-            <p class="note">Your role comes from the game. It's checked again whenever you do something that needs it, so a promotion or demotion applies within a few minutes.</p>
-            <div class="auth-actions"><button type="button" class="btn" id="signOutBtn">Sign out</button></div>
-        </section>`);
-    root.querySelector('#signOutBtn').addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        await signOut();
-    });
+
+function signInButton() {
+    if (!store.auth.signIn) {
+        return `<button type="button" class="btn btn-discord" disabled aria-describedby="signin-off">${icons.logIn}<span>Sign in with Discord</span></button>
+            <p class="note" id="signin-off"><b>Sign-in isn't set up yet.</b> The site owner still needs to connect a Discord application (see the README).</p>`;
+    }
+    const ret = safeReturn(store.returnTo || '#/account');
+    return `<a class="btn btn-discord" href="api/auth/discord/start?return=${encodeURIComponent(ret)}">${icons.logIn}<span>Sign in with Discord</span></a>`;
 }
-
-// ---------- Sign in ----------
 
 function renderSignIn(root) {
-    const msg = flash; flash = '';
     root.innerHTML = page('Sign in', 'Clan accounts are for members of the clan.', `
-        ${msg ? `<p class="form-ok" role="status">${esc(msg)}</p>` : ''}
-        <form class="card auth-card" novalidate>
-            ${errorBox}
-            ${field({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username', attrs: 'maxlength="254" autocapitalize="off" spellcheck="false" inputmode="email"' })}
-            ${field({ name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password', attrs: 'maxlength="256"' })}
-            <div class="auth-actions"><button type="submit" class="btn btn-primary">Sign in</button></div>
-            ${switchLinks([['#/account/forgot', 'Forgot password?'], ['#/account/create', 'Create an account']])}
-        </form>`);
-    bindForm(root, async ({ email, password }, form) => {
-        if (!email.trim()) return { message: 'Enter your email.', field: 'email' };
-        if (!password) return { message: 'Enter your password.', field: 'password' };
-        const r = await apiPost('api/auth/login', { email, password });
-        if (!r.ok) {
-            form.querySelector('[name="password"]').value = '';
-            return { message: r.data.error, field: r.status === 401 ? 'password' : undefined };
-        }
-        sessionChanged(r.data.user, `Signed in as ${r.data.user.name}.`);
-        return null;
-    });
+        ${messages()}
+        <section class="card auth-card" aria-labelledby="signin-h">
+            <h2 class="card-title" id="signin-h">Sign in with your Discord account</h2>
+            <p class="note">Signing in lets clan members see war plans, and Leaders and Co-Leaders edit them. You'll go to Discord to approve, and come back here. We only ask Discord for your user name and id, nothing else.</p>
+            <div class="auth-actions">${signInButton()}</div>
+            <p class="note">First time? After Discord, you link your player once with the API token from the game. No password needed.</p>
+            ${CONSENT}
+        </section>`);
 }
 
-// ---------- Step 1: prove you own the player ----------
+// ---------- After Discord: link your player ----------
 
 const HOWTO = `
     <details class="howto" open>
@@ -164,91 +161,103 @@ const HOWTO = `
         <p class="note">The token changes every time it's used, so copy a fresh one if it doesn't work. It can't be used to log in to your game account. We only send it to Clash of Clans (through the RoyaleAPI proxy this site uses for all game data) to check that the player is yours, and never store it.</p>
     </details>`;
 
-function renderVerify(root, mode) {
-    const create = mode === 'create';
-    root.innerHTML = page(create ? 'Create an account' : 'Reset your password',
-        `Step 1 of 2: show that the player is yours.`, `
+function renderLink(root) {
+    const who = store.auth.link.discordUsername;
+    root.innerHTML = page('Link your player', 'One last step: show that the player is yours. You only do this once.', `
+        ${messages()}
+        <p class="form-ok" role="status">${icons.shield}<span>Signed in with Discord${who ? ` as <b>${esc(who)}</b>` : ''}.</span></p>
         <form class="card auth-card" novalidate>
             ${errorBox}
             ${HOWTO}
             ${field({ name: 'tag', label: 'Player tag', autocomplete: 'off', hint: 'Shown under your name on your profile, e.g. #2PQ8VLR0.', attrs: 'maxlength="16" autocapitalize="characters" spellcheck="false"' })}
             ${field({ name: 'token', label: 'API token', autocomplete: 'off', attrs: 'maxlength="64" autocapitalize="off" spellcheck="false"' })}
-            <div class="auth-actions"><button type="submit" class="btn btn-primary">Verify</button></div>
-            ${switchLinks([['#/account', 'Back to sign in']])}
+            <p class="note">Any member of the clan can link their player. If the player is already linked to another Discord account, linking it here moves it, and that account is signed out.</p>
+            <div class="auth-actions">
+                <button type="submit" class="btn btn-primary">Link player</button>
+                <button type="button" class="btn" id="cancelLink">Cancel</button>
+            </div>
+            ${CONSENT}
         </form>`);
-    bindForm(root, async ({ tag, token }, form) => {
-        if (!tag.trim()) return { message: 'Enter your player tag.', field: 'tag' };
-        if (!token.trim()) return { message: 'Paste your API token from the game.', field: 'token' };
-        const r = await apiPost('api/auth/verify', { tag, token });
+    const form = root.querySelector('form');
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = form.querySelector('button[type="submit"]');
+        const { tag, token } = Object.fromEntries(new FormData(form));
+        if (!tag.trim()) return showError(form, 'Enter your player tag.', 'tag');
+        if (!token.trim()) return showError(form, 'Paste your API token from the game.', 'token');
+        const r = await busyWhile(btn, () => apiPost('api/auth/link', { tag, token }));
         form.querySelector('[name="token"]').value = '';
-        if (!r.ok) return { message: r.data.error, field: r.data.field };
-        flow = { mode, ...r.data, expiresAt: Date.now() + (r.data.expiresIn || 600) * 1000 - 15000 };
-        delete flow.expiresIn;
-        renderStep2(root);
-        root.querySelector('h1').focus();
-        return null;
+        if (!r.ok) {
+            if (r.data.code === 'link' || r.data.code === 'linked') {
+                // The Discord sign-in expired (or this Discord account got linked meanwhile): start over.
+                store.auth = { ...store.auth, link: null };
+                flashError = r.data.error;
+                return renderSignIn(root);
+            }
+            return showError(form, r.data.error, r.data.field);
+        }
+        store.auth = { ...store.auth, link: null, discordUsername: r.data.discordUsername || who };
+        const msg = r.data.moved
+            ? 'Your player is linked. It was linked to another Discord account before; that account is signed out now.'
+            : 'Your player is linked. You\'re signed in.';
+        const ret = safeReturn(r.data.returnTo);
+        const stay = ret === '#/account' || ret === location.hash;
+        sessionChanged(r.data.user, msg, stay);
+        if (!stay) location.hash = ret;
+    });
+    root.querySelector('#cancelLink').addEventListener('click', async (e) => {
+        await busyWhile(e.currentTarget, () => apiPost('api/auth/logout'));
+        signedOutState();
+        sessionChanged(null, 'Linking cancelled.');
     });
 }
 
-// ---------- Step 2: email + password, or new password ----------
+// ---------- Signed in ----------
 
-function renderStep2(root) {
-    const f = flow;
-    const create = f.mode === 'create';
-    const who = `<p class="form-ok" role="status">${icons.shield}<span>Verified: <b>${esc(f.name)}</b> · ${esc(f.tag)} · ${esc(roleLabel(f.role))}</span></p>`;
-    const title = create ? 'Create an account' : 'Reset your password';
-
-    // The player already has an account / has none: offer the other flow with the same ticket.
-    if (create && f.hasAccount || !create && !f.hasAccount) {
-        root.innerHTML = page(title, '', `
-            ${who}
-            <section class="card auth-card" aria-labelledby="exists-h">
-                <h2 class="card-title" id="exists-h">${create ? 'This player already has an account' : 'This player has no account yet'}</h2>
-                <p class="note">${create ? 'Each player can have one account. Sign in, or set a new password if you\'ve forgotten it.' : 'You can create one now.'}</p>
-                <div class="auth-actions">
-                    <button type="button" class="btn btn-primary" id="switchFlow">${create ? 'Set a new password' : 'Create an account'}</button>
-                    ${create ? '<a class="btn" href="#/account">Sign in</a>' : ''}
-                </div>
-            </section>`);
-        root.querySelector('#switchFlow').addEventListener('click', () => {
-            flow = { ...f, mode: create ? 'forgot' : 'create' };
-            location.hash = `#/account/${flow.mode}`;
-        });
-        return;
-    }
-
-    const pwHint = 'At least 10 characters. A few random words work well.';
-    root.innerHTML = page(title, create ? 'Step 2 of 2: choose how you\'ll sign in.' : 'Step 2 of 2: choose a new password.', `
-        ${who}
-        <form class="card auth-card" novalidate>
+function renderProfile(root) {
+    const s = store.session;
+    const discord = store.auth.discordUsername;
+    root.innerHTML = page('Your account', '', `
+        ${messages()}
+        <section class="card auth-card" aria-labelledby="acct-h">
+            <h2 class="card-title" id="acct-h">${esc(s.name)}</h2>
+            <dl class="auth-facts">
+                <div><dt>Player tag</dt><dd>${esc(s.tag)}</dd></div>
+                <div><dt>Clan role</dt><dd>${roleBadge(s)}</dd></div>
+                <div><dt>Discord</dt><dd>${discord ? esc(discord) : 'Linked'}</dd></div>
+            </dl>
+            <p class="note">Your role comes from the game. It's checked again whenever you do something that needs it, so a promotion or demotion applies within a few minutes.</p>
             ${errorBox}
-            ${create ? field({ name: 'email', label: 'Email', type: 'email', autocomplete: 'username', hint: 'Only used to sign in. We don\'t send emails.', attrs: 'maxlength="254" autocapitalize="off" spellcheck="false" inputmode="email"' }) : ''}
-            ${field({ name: 'password', label: create ? 'Password' : 'New password', type: 'password', autocomplete: 'new-password', hint: pwHint, attrs: 'minlength="10" maxlength="256"' })}
-            ${field({ name: 'confirm', label: 'Repeat password', type: 'password', autocomplete: 'new-password', attrs: 'minlength="10" maxlength="256"' })}
-            ${create ? '' : '<p class="note">This signs you out on every other device.</p>'}
-            <div class="auth-actions"><button type="submit" class="btn btn-primary">${create ? 'Create account' : 'Set new password'}</button></div>
-            ${switchLinks([['#/account', 'Cancel']])}
-        </form>`);
-    bindForm(root, async ({ email = '', password, confirm }) => {
-        if (create && !email.trim()) return { message: 'Enter your email.', field: 'email' };
-        if ([...password].length < 10) return { message: 'Use at least 10 characters.', field: 'password' };
-        if (password !== confirm) return { message: 'The passwords don\'t match.', field: 'confirm' };
-        const r = create
-            ? await apiPost('api/auth/register', { ticket: f.ticket, email, password })
-            : await apiPost('api/auth/reset', { ticket: f.ticket, password });
-        if (!r.ok) {
-            // The ticket is used up (expired, or the email was taken): prove the player again.
-            if (r.data.code === 'ticket' || r.data.code === 'reverify') {
-                flow = null;
-                renderVerify(root, f.mode);
-                showError(root.querySelector('form'), r.data.error);
-                return null;
-            }
-            return { message: r.data.error, field: r.data.field };
-        }
-        flow = null;
-        sessionChanged(r.data.user, create ? 'Your account is ready. You\'re signed in.' : 'Password changed. You\'re signed in.', false);
-        location.hash = '#/account';
-        return null;
-    });
+            <div class="auth-actions">
+                <button type="button" class="btn" id="signOutBtn">Sign out</button>
+                <button type="button" class="btn" id="signOutAllBtn">Sign out everywhere</button>
+            </div>
+        </section>
+        <section class="card auth-card" aria-labelledby="unlink-h">
+            <h2 class="card-title" id="unlink-h">Unlink Discord</h2>
+            <p class="note">Removes the link between this Discord account and ${esc(s.name)}, and signs you out on every device. To use the site again you sign in with Discord and link a player with a fresh API token.</p>
+            <div class="auth-actions" id="unlinkActions">
+                ${confirmUnlink
+                    ? `<button type="button" class="btn btn-danger" id="unlinkYes">Yes, unlink</button><button type="button" class="btn" id="unlinkNo">Keep it</button>`
+                    : '<button type="button" class="btn btn-danger" id="unlinkBtn">Unlink Discord…</button>'}
+            </div>
+        </section>`);
+    const box = root.querySelector('#formError');
+    const fail = (r) => { box.textContent = r.data.error; };
+    root.querySelector('#signOutBtn').addEventListener('click', (e) => busyWhile(e.currentTarget, signOut));
+    root.querySelector('#signOutAllBtn').addEventListener('click', (e) => busyWhile(e.currentTarget, async () => {
+        const r = await apiPost('api/auth/logout-all');
+        if (!r.ok && r.status !== 401) return fail(r);
+        signedOutState();
+        sessionChanged(null, 'You\'re signed out on every device.');
+    }));
+    const rerender = (focusId) => { renderProfile(root); root.querySelector(focusId)?.focus(); };
+    root.querySelector('#unlinkBtn')?.addEventListener('click', () => { confirmUnlink = true; rerender('#unlinkYes'); });
+    root.querySelector('#unlinkNo')?.addEventListener('click', () => { confirmUnlink = false; rerender('#unlinkBtn'); });
+    root.querySelector('#unlinkYes')?.addEventListener('click', (e) => busyWhile(e.currentTarget, async () => {
+        const r = await apiPost('api/auth/unlink');
+        if (!r.ok && r.status !== 401) return fail(r);
+        signedOutState();
+        sessionChanged(null, 'Discord is unlinked and you\'re signed out everywhere.');
+    }));
 }

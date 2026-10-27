@@ -102,14 +102,14 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 ![Light mode](demo-images/light.png)
 
 ### <img src="demo-images/icons/account.svg" width="20" height="20" alt=""> Clan accounts
-Members can create an account (**Sign in** in the header) so Leaders and Co-Leaders can do things only they should be able to. Nobody hands out roles: the role always comes from the game.
+Members sign in with **Discord** (**Sign in** in the header) so Leaders and Co-Leaders can do things only they should be able to. There are no passwords and no emails. Nobody hands out roles: the role always comes from the game.
 
-1. **Prove the player is yours.** Enter your player tag and your in-game **API token** (in Clash of Clans: *Settings > More Settings > API Token > Show > Copy*). The Worker checks it with Clash of Clans' official `verifytoken` endpoint (through the same RoyaleAPI proxy it uses for all game data) and confirms the player is in the clan right now. Only players on the clan's latest hourly roster can try, so a new member may need to wait for the next hourly update.
-2. **Choose an email and password.** The email is only the sign-in name; no emails are ever sent (and none are confirmed, see [known limitations](#accounts-security-model)).
+1. **Sign in with Discord.** You approve on Discord's page and come back. The site only asks Discord for your user id and name (the `identify` scope).
+2. **The first time: link your player.** Enter your player tag and your in-game **API token** (in Clash of Clans: *Settings > More Settings > API Token > Show > Copy*). The Worker checks it with Clash of Clans' official `verifytoken` endpoint (through the same RoyaleAPI proxy it uses for all game data) and confirms the player is in the clan right now. Any clan member can link; only players on the clan's latest hourly roster can try, so a new member may need to wait for the next hourly update.
 
-Forgot your password? Prove the player is yours again with a fresh API token and set a new one. Each player can have one account.
+After that, signing in is one trip to Discord. Each Discord account links one player and each player one Discord account; linking a player that is linked to another Discord account moves it (the API token proves the player is yours) and signs the other account out. The account page has **Sign out**, **Sign out everywhere** and **Unlink Discord**.
 
-See [Accounts: security model](#accounts-security-model) for the details.
+Sign-in needs a small Discord application: see [Setup, step 3](#3-sign-in-with-discord-optional). See [Accounts: security model](#accounts-security-model) for the details.
 
 ## How it works
 
@@ -131,7 +131,7 @@ Each hourly run stores:
 
 The API gives each attack an order but no time, so the hourly runs during battle day also record how many attacks had been made by then. The violations report uses this to tell whether an attack came before or after a base opened to anyone; when the hour can't settle it (or a war was tracked before this was recorded) the attack shows as **can't tell** rather than a guess.
 
-The dashboard's data comes only from the scheduled job; the reload buttons just re-read the latest collected data. The only other calls to the Clash of Clans API are for [clan accounts](#accounts-security-model): checking a player's API token, and looking up a signed-in player's current role.
+The dashboard's data comes only from the scheduled job; the reload buttons just re-read the latest collected data. The only other calls to the Clash of Clans API are for [clan accounts](#accounts-security-model): checking a player's API token when a Discord account is linked, and looking up a signed-in player's current role (cached for 5 minutes). Discord is only called while someone signs in.
 
 Setup is zero-config on the database side: `wrangler deploy` creates the D1 database, and the Worker creates its tables on first use. On a brand-new deployment the Worker also runs a first collection as soon as the site is opened, retrying every 5 minutes until it succeeds, so you don't have to wait for the top of the hour. Collections never overlap: each run takes a lease in the database first (a run that dies frees it after 10 minutes).
 
@@ -153,11 +153,23 @@ In `wrangler.toml`, set:
 - `name`: the name of your Cloudflare Worker
 - `CLAN_TAG`: your clan tag, including the `#`
 
-### 3. Deploy
+### 3. Sign in with Discord (optional)
+Without this the site works, but the account page says "Sign-in isn't set up yet" (and war plans stay hidden). No bot and no privileged intents are needed.
+1. Open [discord.com/developers/applications](https://discord.com/developers/applications) > **New Application**, give it a name members will recognise (it's shown on Discord's sign-in page).
+2. **OAuth2 > Redirects > Add Redirect**: `https://<your domain>/api/auth/discord/callback` (exactly; e.g. `https://clash.example.com/api/auth/discord/callback`). Add `http://localhost:8787/api/auth/discord/callback` too if you want to sign in locally. **Save Changes**.
+3. On the same page copy the **Client ID**, and **Reset Secret** to get the **Client Secret** (it's shown once).
+4. Give the Worker three settings, as secrets (step 4 shows where), never in `wrangler.toml` or the repo:
+   - `DISCORD_CLIENT_ID`: the Client ID. It isn't really secret (it's in the Discord sign-in URL everyone sees), but keeping it out of the repo means a fork doesn't sign in to your app.
+   - `DISCORD_CLIENT_SECRET`: the Client Secret.
+   - `SITE_ORIGIN`: your site's address, e.g. `https://clash.example.com` (no trailing slash). The Worker builds the redirect from it (`SITE_ORIGIN` + `/api/auth/discord/callback`) and never from the request's `Host`, so it must match the redirect added in step 2 exactly. It isn't secret, so a *Text* variable works as well. (`DISCORD_REDIRECT_URI` can be set instead to give the full redirect URL.)
+
+If any of the three is missing (or the redirect isn't `https`, except on `localhost`), sign-in is shown as not set up and `/api/auth/discord/*` answers `503`. If you open the site on another address (say `*.workers.dev` while `SITE_ORIGIN` is your custom domain), *Sign in* first moves you to `SITE_ORIGIN`.
+
+### 4. Deploy
 
 **Option A: from GitHub (auto-deploys on every push)**
 1. Cloudflare dashboard > **Workers & Pages > Create > Import a repository** > pick this repo. Keep the deploy command `npx wrangler deploy`.
-2. Add the API token as a **runtime** secret: open the Worker > **Settings > Variables and Secrets > Add** > Type **Secret**, name `COC_API_TOKEN`, paste the token, **Deploy**.
+2. Add the API token as a **runtime** secret: open the Worker > **Settings > Variables and Secrets > Add** > Type **Secret**, name `COC_API_TOKEN`, paste the token, **Deploy**. Add `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN` the same way (step 3). `keep_vars = true` in `wrangler.toml` keeps them across deploys.
 
 > [!WARNING]
 > Don't use the **Variables and secrets** box inside **Settings > Build**. Those are only available while building; the running Worker can't see them, and the site will report "COC_API_TOKEN secret is not set".
@@ -167,10 +179,13 @@ In `wrangler.toml`, set:
 npm install
 npx wrangler login
 npx wrangler secret put COC_API_TOKEN    # paste the token when prompted
+npx wrangler secret put DISCORD_CLIENT_ID       # optional: Sign in with Discord (step 3)
+npx wrangler secret put DISCORD_CLIENT_SECRET
+npx wrangler secret put SITE_ORIGIN             # e.g. https://clash.example.com
 npm run deploy
 ```
 
-### 4. Custom domain (optional)
+### 5. Custom domain (optional)
 Open the Worker > **Settings > Domains & Routes > Add > Custom domain** (e.g. `clash.example.com`). The domain's DNS must be on Cloudflare. The API's edge cache needs a custom domain (Cloudflare's Cache API has no effect on `workers.dev`), so use one if the site gets a lot of visits.
 
 ### Checking it works
@@ -192,51 +207,60 @@ npm run dev                                # http://localhost:8787
 curl "http://localhost:8787/__scheduled"   # run the hourly job once
 ```
 
-Sign-in works locally too: browsers treat `localhost` as secure, so the `Secure` session cookie is accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
+Sign-in works locally too: set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN=http://localhost:8787` in `.dev.vars` and add `http://localhost:8787/api/auth/discord/callback` as a redirect in the Discord application. Browsers treat `localhost` as secure, so the `Secure` cookies are accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
 
 ## Accounts: security model
-Accounts need **no extra setup or secrets**. They use the same `COC_API_TOKEN` and `CLAN_TAG`, and the Worker creates (and, for older deployments, upgrades) the tables itself. Nothing secret is in the repo: sessions and verification tickets are random values stored only as SHA-256 hashes, so no signing key is needed.
+Accounts need the three Discord settings from [Setup, step 3](#3-sign-in-with-discord-optional) and otherwise the same `COC_API_TOKEN` and `CLAN_TAG`. The Worker creates its tables itself. Nothing secret is in the repo, and no passwords or emails exist anywhere: sessions, sign-in states and link tickets are random values stored only as SHA-256 hashes (a pending sign-in also keeps its PKCE verifier for at most 10 minutes), so no signing key is needed.
 
-**Who is trusted.** Every Clash of Clans call, including the token check below, goes through the [RoyaleAPI proxy](https://docs.royaleapi.com/proxy.html) set in `COC_API_BASE`, because Cloudflare Workers have no fixed IP for the API key's allow-list. The proxy is a **trusted third party**: it sees our API key, the player's one-time in-game token, and every answer, and a malicious or compromised proxy could claim any token is valid (and so let someone verify as any clan member, including a Leader). Point `COC_API_BASE` at a proxy you run yourself if that trust isn't acceptable. Cloudflare and Clash of Clans are trusted the same way.
+**Who proves what.**
+- **Discord proves the Discord account.** Signing in is Discord's OAuth2 authorization code flow with PKCE (`S256`), asking only for the `identify` scope. Discord's access token is used once, to read the user id and name from `/users/@me`, and then dropped: it is never stored or logged (no refresh token is kept either).
+- **The in-game API token proves the player, once**, when a Discord account is linked to it. The token is sent to the Worker once and forwarded, through the proxy, to Clash of Clans (`POST /players/{tag}/verifytoken`). It is never stored or logged, and the game changes it after each use.
+- **The game decides the role**, live, on every check (below). A link only says *who* you are.
 
-**Proving who you are.** The player's in-game API token is sent to the Worker once and forwarded, through the proxy, to Clash of Clans (`POST /players/{tag}/verifytoken`). It is never stored or logged, and the game changes it after each use. Before that, the Worker checks (locally, with no API call) that the tag is on the latest hourly roster, then looks the player up **live** and requires them to be in `CLAN_TAG`; if that lookup fails, verification stops with `503` before the token is sent, so the token isn't used up. Success gives a random **verification ticket** (valid 10 minutes, single use) for the second step: creating the account, or setting a new password.
+**Who is trusted.** Discord is trusted to tell us which Discord account signed in. Every Clash of Clans call, including the token check, goes through the [RoyaleAPI proxy](https://docs.royaleapi.com/proxy.html) set in `COC_API_BASE`, because Cloudflare Workers have no fixed IP for the API key's allow-list. The proxy is a **trusted third party**: it sees our API key, the player's one-time in-game token, and every answer, and a malicious or compromised proxy could claim any token is valid (and so let someone link any clan member's player, including a Leader's). Point `COC_API_BASE` at a proxy you run yourself if that trust isn't acceptable. Cloudflare and Clash of Clans are trusted the same way.
+
+**Signing in.** *Sign in with Discord* is a link to `GET /api/auth/discord/start`, which creates a random `state` and a random PKCE verifier, stores the state's SHA-256 with the verifier and the page to return to (10 minutes), puts the state in a `__Host-oauth` cookie (`HttpOnly; Secure; SameSite=Lax; Path=/`, 10 minutes; *Lax* because Discord sends the browser back with a top-level navigation from discord.com) and redirects to Discord with the `S256` challenge. Discord redirects to `GET /api/auth/discord/callback`, which:
+- requires the `state` in the URL to equal the browser's cookie (compared in constant time), to exist and to be unexpired, and deletes it before anything else (single use: of parallel replays only one gets through). A missing, forged, expired or reused state answers `400`, without calling Discord. So another site can't finish a sign-in in your browser with *its* Discord account (login CSRF), and a leaked callback URL is useless;
+- exchanges the code with the stored verifier and the configured redirect (Discord rejects a code that was issued for a different challenge), with 8-second timeouts on both Discord calls;
+- if the Discord account is linked to a player: creates a session and goes back to the page you started from. Only a hash route of this site (`#/...`, checked against a strict pattern, otherwise `#/account`) can be the target, so there is no open redirect;
+- if it isn't linked: ends any session in this browser and gives a **link ticket** (`__Host-link` cookie, `SameSite=Strict`, 10 minutes, stored hashed, one per Discord account), then shows *Link your player*.
+
+The start and callback are plain `GET` navigations, so the usual CSRF header check can't apply to them; they are safe without it: *start* only creates a pending state and redirects to Discord (another site sending you there just shows Discord's page, and if you had approved the app before you'd be signed in as yourself), and the callback needs the state from your own cookie and a code that only works with the verifier that never left the Worker. Failures answer with a fixed, static page (the right status code and a link back to the account page with a fixed reason code); nothing from the URL is ever echoed, and the pages are sent with `Referrer-Policy: no-referrer`. Discord's `error=access_denied` (you cancelled) just goes back to the account page.
+
+**Linking a player** (`POST /api/auth/link` with the link ticket). The Worker first checks (locally, with no API call) that the tag is on the latest hourly roster, then reserves the rate limits, then looks the player up **live** and requires them to be in `CLAN_TAG`; if that lookup fails, linking stops with `503` before the token is sent, so the token isn't used up. Then the token is checked. A wrong token leaves the ticket usable (copy a fresh token and try again); the ticket is used up only by a successful link. Then, in one transaction, the player's previous link (if any) and all its sessions are removed and the new link is stored:
+- **One player per Discord account.** A Discord account that is already linked can't link a second player (`409`): unlink first.
+- **One Discord account per player.** If the player was linked to another Discord account, the link **moves** to the new one: the in-game token just proved the player is theirs. The old Discord account's sessions end at once, and the answer says the link was moved. Whoever lost the link can only get it back with that player's in-game token.
+
+**Sessions** are 32 random bytes in a `__Host-session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), so page scripts can't read it and other sites can't send it. Only its SHA-256 is stored. They expire after 30 days without use (at most 90 days in total). Each link has a random id and every session belongs to it, so **unlinking, re-linking or a moved link ends every session of the old link**, even one being created at that moment. *Sign out* deletes this session, *Sign out everywhere* all sessions of your account (the link stays; one trip to Discord signs you in again), and *Unlink Discord* removes the link and all its sessions (to come back you link a player again with a fresh API token). An account keeps at most its 10 newest sessions. Signing in again replaces the session the browser sent.
 
 **Roles are always current.** A session only says *who* you are, never what you may do. Every check looks up the player's role right now: live from the Clash of Clans API (a successful answer is reused for at most 5 minutes), and the hourly roster snapshot clears that cache for anyone whose role changed. Someone who is demoted or leaves the clan loses access within 5 minutes, and immediately once the hourly job has seen it. If the live lookup fails (error or no answer within 8 seconds), **Leader and Co-Leader access fails closed**: `requireRole` answers `503 Can't confirm your role with Clash of Clans right now` and never takes a privileged role from older data. Only non-privileged roles (Elder, Member) may then come from the roster snapshot, if it is less than 2 days old. A failed lookup is remembered for 60 seconds, so an outage doesn't mean one API call per request.
 
-**Passwords** are 10 to 256 characters (very common or one-character-repeated ones are refused), normalised to Unicode NFC (so an accented character typed on different devices still matches), and stored with PBKDF2-SHA256 and a random 16-byte salt per user, compared in constant time. The iteration count is `PBKDF2_ITERATIONS` (default and maximum 100,000, the most Workers allow; minimum 1,000), stored per user, and an account is re-hashed with the current count the next time it signs in. Emails are trimmed, lower-cased and checked for format and length. Resetting a password ends every other session, including one being created by a sign-in that checked the old password at the same moment: each session records the account's password version, which a reset increments.
+**Cross-site requests.** Every state-changing request (link, sign out, sign out everywhere, unlink, saving war plans) must come from the site's own origin (`Origin` header) and carry `X-Requested-With: fetch`, which a form on another site can't send. Everything else is `GET`-only.
 
-> [!NOTE]
-> **CPU limit.** One PBKDF2 run at 100,000 iterations takes about 50 ms of CPU. The Workers Free plan's limit is 10 ms per request (short bursts above it are usually tolerated). If sign-ins fail in production with **error 1102** (*Worker exceeded resource limits*), lower the cost: Worker > **Settings > Variables and Secrets > Add** > Type *Text*, name `PBKDF2_ITERATIONS`, value e.g. `20000`, then **Deploy** (with `keep_vars = true` it survives later deploys). Existing accounts still sign in (each keeps its own count) and are re-hashed on their next sign-in. Fewer iterations make a stolen database cheaper to crack, so raise it again on a paid plan.
+**Limits.** Counters live in D1 per 15-minute window, keyed by IP (`CF-Connecting-IP`; IPv6 by its /64, since one subscriber normally has a whole /64), hashed so no raw IPs are kept. Each player check is **reserved before** Clash of Clans is called, with one atomic `UPSERT` on a counter row, so a burst of parallel requests can't get past a limit. Sign-in starts are limited by counting *pending* sign-ins in the same statement that stores a new one. A refused attempt writes nothing.
 
-**Sessions** are 32 random bytes in a `__Host-session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), so page scripts can't read it and other sites can't send it. They expire after 30 days without use (at most 90 days in total). Signing out deletes the session. An account keeps at most its 10 newest sessions.
-
-**Cross-site requests.** Every state-changing request must come from the site's own origin (`Origin` header) and carry `X-Requested-With: fetch`, which a form on another site can't send. Everything except the account endpoints stays `GET`-only.
-
-**Guessing and lockouts.** Attempts are counted in D1 per 15-minute window, keyed by IP (`CF-Connecting-IP`; IPv6 by its /64, since one subscriber normally has a whole /64) and by account, hashed so no raw IPs or emails are kept. Each attempt is **reserved before** the password is hashed or Clash of Clans is called, with one atomic `UPSERT` on a counter row, so a burst of parallel requests can't get past a limit and a request cut off mid-hash still counts. A refused attempt writes nothing.
-
-| What | Limit per 15 minutes | Over the limit |
+| What | Limit | Over the limit |
 |---|---|---|
-| Token checks (each calls Clash of Clans) | 10 per IP | `429` |
-| Token checks, whole site (protects the API key) | 60 | `503` "Try again shortly" |
-| Password checks for one account from one IP | 5 | `429` |
-| Password checks for one account from all IPs | 30 | `429` (use *Forgot password*) |
-| Password checks from one IP, any account | 20 | `429` |
-| Password checks, whole site (caps CPU and D1 writes) | 100 | `503` |
-| Successful sign-ins to one account | 10 | `429` |
+| Player checks when linking (each calls Clash of Clans) | 10 per IP per 15 minutes | `429` |
+| Player checks, whole site (protects the API key) | 60 per 15 minutes | `503` "Try again shortly" |
+| Pending Discord sign-ins (started, not finished, under 10 minutes old) | 10 per IP | `429` |
+| Pending Discord sign-ins, whole site | 40 | `503` |
 
-A successful sign-in doesn't count as a failed one. Over-limit answers carry `Retry-After`. There is no per-player limit on token checks: a wrong token can't be guessed (the game makes a new random one after each use), so other people's junk tokens can never block the right one. The sign-in limits never affect verification or *Forgot password*, and a password reset (which needs the in-game token) lifts the per-account limit, so nobody can lock an owner out of their account. Someone who knows an account's email can still slow down *signing in* to it from new places for 15 minutes at a time.
+Over-limit answers carry `Retry-After` (sign-in pages send you back to the account page with a message). There is no per-player limit on token checks: a wrong token can't be guessed (the game makes a new random one after each use), so other people's junk tokens can never block the right one. A completed or cancelled sign-in frees its slot.
 
-The site-wide budgets are deliberate: they keep a flood of requests (from any number of IPs) from using up the CoC API key's quota or D1's free 100,000 writes per day, which the hourly collection needs (it uses about 5,000). Each failed sign-in costs at most 3 counter writes, so the worst case is roughly 30,000 auth writes a day for sign-ins and 12,000 for token checks, plus deleting the counters. The trade-off is that such a flood can make *new* sign-ins and verifications answer `503` until it stops; existing sessions keep working.
+The site-wide budgets are deliberate: they keep a flood of requests (from any number of IPs) from using up the CoC API key's quota, Discord's rate limits, or D1's free 100,000 writes per day, which the hourly collection needs (it uses about 5,000). A sign-in start costs one D1 write, and Discord is only called for a state this Worker issued, so the worst case is about 5,800 sign-in starts a day (one write each) and 5,800 player checks (two counter writes each), roughly 17,000 writes plus deleting them. The trade-off is that such a flood can make *new* sign-ins answer `503` until it stops; existing sessions keep working. Signed-in page views cost no extra writes except a session refresh at most once an hour and the cached role check.
 
-**What the site reveals.** Sign-in failures always say "Email or password is wrong", and unknown emails take as long to check as known ones. Whether a player already has an account is only shown *after* proving ownership of that player, so nobody can probe other players' tags. Registration does say when an email is already used (otherwise a typo would be impossible to fix), but that answer uses up the verification ticket, so each check costs a fresh in-game token and a site-wide-limited token check; the user is asked to verify again. Answers that reveal nothing about other accounts (a badly formed email, a weak password, or "this player already has an account", which verification already showed) keep the ticket usable.
+**What the site reveals.** Whether a player is linked is never shown to anyone who hasn't just proven ownership of that player with its in-game token. The account page shows your own Discord user name.
 
-**Known limitations.** Emails are never confirmed (no emails are sent), so a clan member can register with someone else's address first ("squatting"). The real owner then has to use another address; this can't take over an account, since sign-in is per player and every account needs that player's in-game token. Rate-limit windows are fixed 15-minute blocks, so up to twice a limit can be used across a window boundary.
+**Upgrading from the email + password version.** The Worker drops the old `users`, `sessions` and `verify_tickets` tables on its first run (no emails or password hashes are kept) and creates `discord_links`, `auth_sessions`, `oauth_states` and `link_tickets`; the new names are never the old ones, so this can't touch new data. Everyone signs in again with Discord and links their player once. Old rate-limit counters expire with the hourly cleanup.
 
-**Headers and hardening.** Everything under `/api/auth/` is sent with `Cache-Control: no-store`, and all API responses carry `nosniff`, `frame-ancestors 'none'`, a deny-all CSP, `Referrer-Policy`, `Permissions-Policy` and HSTS. Static files get theirs from [`public/_headers`](public/_headers): a CSP that allows scripts only from the site and the exact Chart.js / Excel / PDF files on cdnjs (no inline scripts), plus the same framing, sniffing and referrer protections. If you change a CDN script URL in `index.html` or `js/export.js`, update `_headers` too. Request bodies are limited to 4 KB of JSON, all D1 queries use bound parameters, every Clash of Clans request times out after 8 seconds, and expired sessions, tickets, rate-limit counters and cached roles are deleted by the hourly job.
+**Known limitations.** Rate-limit windows are fixed 15-minute blocks, so up to twice a limit can be used across a window boundary. Discord's access token isn't revoked after use (it expires on Discord's side; revoking would be another call per sign-in). Someone with your Discord account can sign in as your player until you unlink it, or until you link the player to another Discord account with a fresh in-game token, which ends their sessions.
+
+**Headers and hardening.** Everything under `/api/auth/` is sent with `Cache-Control: no-store`, and all API responses carry `nosniff`, `frame-ancestors 'none'`, a deny-all CSP, `Referrer-Policy`, `Permissions-Policy` and HSTS. Static files get theirs from [`public/_headers`](public/_headers): a CSP that allows scripts only from the site and the exact Chart.js / Excel / PDF files on cdnjs (no inline scripts), plus the same framing, sniffing and referrer protections. Discord needs no CSP exception: the site only *navigates* to it (via the Worker's redirect), it never loads anything from it. If you change a CDN script URL in `index.html` or `js/export.js`, update `_headers` too. Request bodies are limited to 4 KB of JSON, all D1 queries use bound parameters, every Clash of Clans and Discord request times out after 8 seconds, and expired sessions, sign-in states, link tickets, rate-limit counters and cached roles are deleted by the hourly job.
 
 **Using it in new endpoints.** `worker/auth.js` exports:
 - `requireRole(req, env, roles)`: resolves `{ tag, name, role }` when the request is signed in and the user's *current* role is one of `roles` (`'leader'`, `'coLeader'`, `'admin'` (Elder), `'member'`); otherwise throws an `Error` with `.status` 401 (not signed in), 403 (role not allowed) or 503 (role can't be confirmed right now; it has `.retryAfter`). For non-GET requests it also enforces the CSRF rules above. Pass any `.status` through to the client.
-- `getSession(req, env)`: `{ tag, name, role }` or `null` (`role` is `null` when the player is no longer in the clan). When Clash of Clans can't be reached it adds `roleUnconfirmed: true`, and `role` is then at most a non-privileged role. Use it for display; authorise with `requireRole`.
+- `getSession(req, env)`: `{ tag, name, role }` or `null` (`role` is `null` when the player is no longer in the clan; the session stays, so the account page can still offer *Unlink*). When Clash of Clans can't be reached it adds `roleUnconfirmed: true`, and `role` is then at most a non-privileged role. Use it for display; authorise with `requireRole`.
 
 Front-end code sends state-changing requests with `apiPost()` from `public/js/store.js`, which adds the cookie and the required header.
 
@@ -257,12 +281,13 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules. Signed-in clan members only |
 | `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly }, expectedUpdatedAt }`. Signed-in Leaders and Co-Leaders only, and only the Leader once the war has ended; every tag must be in that war, each enemy base can be assigned once. `expectedUpdatedAt` is the `updatedAt` of the plan you loaded (`null` if there was none); if someone saved since, the answer is `409`. Returns the plan with `updatedAt` and `updatedBy: { tag, name }` |
 | `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only. Wars that have already ended keep the rules they had |
-| `GET /api/auth/me` | `{ user: { tag, name, role } }` for the signed-in user (current role), or `{ user: null }`. Never cached |
-| `POST /api/auth/verify` | `{ tag, token }` (in-game API token) → `{ ticket, tag, name, role, hasAccount, expiresIn }` |
-| `POST /api/auth/register` | `{ ticket, email, password }` → creates the account and signs in |
-| `POST /api/auth/login` | `{ email, password }` → signs in |
-| `POST /api/auth/logout` | Ends this session |
-| `POST /api/auth/reset` | `{ ticket, password }` → new password, signs out all other sessions, signs in |
+| `GET /api/auth/me` | `{ user: { tag, name, role }, discordUsername, signIn }` for the signed-in user (current role), or `{ user: null, signIn, link? }`: `signIn` is `false` when Discord sign-in isn't set up; `link: { discordUsername, expiresIn }` while a Discord sign-in waits for a player to be linked. Never cached |
+| `GET /api/auth/discord/start?return=#/route` | Browser navigation: `302` to Discord (state + PKCE, `identify` scope). `503` page when sign-in isn't set up, `429`/`503` page over the limits |
+| `GET /api/auth/discord/callback` | Discord's redirect target: signs in (`302` back to the `return` route), or starts the link step (`302` to `#/account`). `400` page for a bad, expired or reused state |
+| `POST /api/auth/link` | `{ tag, token }` (in-game API token), with the link ticket from the callback → links the player and signs in: `201 { user, discordUsername, moved, returnTo }` |
+| `POST /api/auth/logout` | Ends this session (or cancels a pending link) |
+| `POST /api/auth/logout-all` | Ends every session of this account |
+| `POST /api/auth/unlink` | Removes the Discord link of this player and ends all its sessions |
 
 `POST` and `PUT` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Bodies are limited to 4 KB for the account endpoints and 16 KB for war plans. Errors are `{ error, field?, code? }` with a 4xx status, or `502`/`503` when Clash of Clans can't be reached or a site-wide limit is reached (with `Retry-After`); unexpected failures are a plain `500 { "error": "Something went wrong." }` (details only in the Worker's logs). War-plan responses are `Cache-Control: private, no-store`; the public data endpoints are cached for a minute in the browser and at the edge until the next collection.
 
@@ -274,6 +299,6 @@ public/       Static dashboard (HTML, CSS, JS modules; no build step)
   _headers    Security headers for the static files
   privacy.html, terms.html  Privacy Policy and Terms of Service (/privacy, /terms)
 worker/       Cloudflare Worker: API, scheduled collector, D1 schema
-  auth.js     Clan accounts: verification, sessions, current-role checks
+  auth.js     Clan accounts: Sign in with Discord, player linking, sessions, current-role checks
 wrangler.toml Worker name, clan tag, cron schedule, D1 binding
 ```

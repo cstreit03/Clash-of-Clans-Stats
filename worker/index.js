@@ -45,7 +45,11 @@ const API_SECURITY_HEADERS = {
 
 function withSecurityHeaders(res) {
     const out = new Response(res.body, res);
-    for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) out.headers.set(k, v);
+    for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
+        // The Discord sign-in navigations send `no-referrer` (their URLs carry the OAuth code and state).
+        if (k === 'Referrer-Policy' && out.headers.has(k)) continue;
+        out.headers.set(k, v);
+    }
     return out;
 }
 
@@ -112,7 +116,8 @@ async function handleApi(req, env, url, ctx, meta) {
     const db = env.DB;
     const path = url.pathname.replace(/^\/api\/?/, '');
 
-    // Accounts: the only routes that accept POST (each checks CSRF itself); never cached.
+    // Accounts: the only routes that accept POST (each checks CSRF itself), plus the Discord sign-in
+    // GET navigations (start / callback, protected by state + PKCE); never cached.
     if (path.startsWith('auth/')) return handleAuth(req, env, path.slice('auth/'.length));
 
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);

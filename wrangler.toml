@@ -27,8 +27,16 @@ CLAN_TAG = "#CPJQ2JV"
 # Whitelist 45.79.218.79 on your key at developer.clashofclans.com.
 COC_API_BASE = "https://cocproxy.royaleapi.dev/v1"
 
-# Secret (set with `npx wrangler secret put COC_API_TOKEN`):
-#   COC_API_TOKEN  - Clash of Clans API token
+# Secrets (set with `npx wrangler secret put <NAME>`, or in the dashboard under
+# Settings > Variables and Secrets, type Secret). Never put them in this file.
+#   COC_API_TOKEN          - Clash of Clans API token
+#   DISCORD_CLIENT_ID      - Discord application's client ID (for "Sign in with Discord")
+#   DISCORD_CLIENT_SECRET  - Discord application's client secret
+#   SITE_ORIGIN            - the site's address, e.g. https://clash.example.com (no trailing
+#                            slash); the Discord redirect is SITE_ORIGIN/api/auth/discord/callback.
+#                            Not secret, so it can also be a dashboard Text variable
+#                            (kept on deploy by keep_vars = true).
+# Without the three Discord settings, sign-in is shown as "not set up yet".
 
 [observability.logs]
 enabled = false
