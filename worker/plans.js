@@ -18,6 +18,7 @@ import { parseCocDate } from './coc.js';
 
 export const DEFAULT_RULES = { openHoursLeft: 8, cleanupSecondAttackOnly: true };
 const MAX_BODY = 16 * 1024;
+const MAX_TARGETS = 2;          // one enemy base per attack
 
 export class HttpError extends Error {
     constructor(status, message) { super(message); this.status = status; }
@@ -113,6 +114,16 @@ export function validatePlan(body, war) {
         }
         assignments[attacker] = [...bases];
     }
+    // One target per attack: count each member's bases, including a mirror base they keep.
+    const count = new Map(Object.entries(assignments).map(([a, b]) => [a, b.length]));
+    if (strategy === 'mirror') {
+        const enemyAt = new Map(war.opponent.members.map(e => [e.mapPosition, e.tag]));
+        for (const m of war.clan.members) {
+            const base = enemyAt.get(m.mapPosition);
+            if (base && !taken.has(base) && !out.includes(m.tag)) count.set(m.tag, (count.get(m.tag) || 0) + 1);
+        }
+    }
+    for (const [a, n] of count) if (n > MAX_TARGETS) throw bad(`assignments: ${short(a)} has ${n} targets; the most is ${MAX_TARGETS}, one per attack.`);
     return { strategy, optedOut: out, assignments, rules: validateRules(body.rules) };
 }
 

@@ -87,16 +87,29 @@ export function ownersToAssignments(war, plan, owners) {
     return out;
 }
 
+/** Most bases one member can be given: one per attack. */
+export const MAX_TARGETS = 2;
+
 /**
- * "Shift" helper: everyone below an opted-out member moves up one base, and the
- * bases left over at the bottom go to the bottom active members as extra targets.
+ * "Shift" helper: line-up members who aren't opted out take the enemy bases
+ * in map order (the first active member takes #1, the next #2, …). The
+ * bottom bases left over have nobody until someone is picked for them.
  */
 export function shiftOwners(war, optedOut) {
     const out = new Set(optedOut);
     const active = byPos(war.clan.members).filter(m => !out.has(m.tag));
-    const bases = byPos(war.opponent.members);
-    const k = active.length;
-    return new Map(bases.map((b, i) => [b.tag, !k ? null : (i < k ? active[i] : active[k - 1 - (i - k) % k]).tag]));
+    return new Map(byPos(war.opponent.members).map((b, i) => [b.tag, active[i]?.tag ?? null]));
+}
+
+/**
+ * How to store these owners: as mirror plus changes when every mirror base
+ * still has someone, otherwise as a custom plan listing every target.
+ */
+export function planFromOwners(war, optedOut, owners) {
+    const mirror = mirrorOwners(war, optedOut);
+    const coversMirror = [...mirror].every(([b, a]) => !a || owners.get(b));
+    const strategy = coversMirror ? 'mirror' : 'custom';
+    return { strategy, assignments: ownersToAssignments(war, { strategy, optedOut }, owners) };
 }
 
 /** One-line description: "Mirror · 2 opted out · 3 bases moved · open with ≤8 h left · …". */

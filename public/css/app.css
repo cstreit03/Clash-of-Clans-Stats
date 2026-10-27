@@ -556,7 +556,45 @@ details.disclosure > div { padding-bottom: 14px; }
 .check { display: inline-flex; align-items: center; gap: 8px; height: 38px; font-size: 14px; color: var(--text-2); cursor: pointer; }
 .check-input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent-solid); cursor: pointer; }
 .plan-table td { vertical-align: middle; }
-.plan-table .select { height: 34px; max-width: 220px; }
+.plan-list { border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.plan-head, .plan-row { display: grid; grid-template-columns: 34px minmax(120px, 1fr) 110px minmax(0, 1.6fr); gap: 4px 12px; align-items: center; padding: 8px 12px; }
+.plan-head { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.plan-rows { list-style: none; margin: 0; padding: 0; }
+.plan-row { border-bottom: 1px solid var(--line); min-height: 50px; }
+.plan-row:last-child { border-bottom: 0; }
+.plan-row.open { background: var(--surface-2); }
+.plan-row.out .plan-member { color: var(--muted); }
+.plan-pos { font-weight: 700; color: var(--muted); text-align: right; }
+.plan-member { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.plan-member .muted { font-weight: 500; }
+.plan-opt { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; font-size: 13px; color: var(--text-2); }
+.plan-opt-text { display: none; }
+.plan-targets { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.tp-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tp-chip { display: inline-flex; align-items: center; min-height: 26px; padding: 2px 9px; border-radius: 999px; background: var(--surface-3); color: var(--text); font-size: 13px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+.tp-chip .muted { font-weight: 500; margin-left: 3px; white-space: nowrap; }
+.btn.btn-sm { height: 30px; padding: 0 10px; font-size: 13px; flex: none; }
+.tp-panel { grid-column: 1 / -1; margin: 6px 0 4px; padding: 0; border: 0; min-width: 0; }
+.tp-legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.tp-legend .muted { font-weight: 500; }
+.tp-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.tp-option { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: 14px; color: var(--text); }
+.tp-option .check-input { margin-top: 1px; flex: none; }
+.tp-option:hover { border-color: var(--line-strong); }
+.tp-option.on { border-color: var(--accent-solid); }
+.tp-option.disabled { cursor: not-allowed; color: var(--muted); background: transparent; }
+.tp-text { display: flex; flex-direction: column; min-width: 0; }
+.tp-label { font-weight: 600; overflow-wrap: anywhere; }
+.tp-option.disabled .tp-label { font-weight: 500; }
+.tp-option .muted { color: var(--muted); font-weight: 500; }
+.tp-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* Phones: each member is a small card; targets go on their own line. */
+@media (max-width: 640px) {
+    .plan-head { display: none; }
+    .plan-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
+    .plan-targets { grid-column: 2 / -1; }
+    .plan-opt-text { display: inline; }
+}
 .plan-status:empty { display: none; }
 .plan-status { margin-top: 10px; }
 .table td.wrap { white-space: normal; }
