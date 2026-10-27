@@ -14,7 +14,16 @@ const STATEMENTS = [
     `CREATE INDEX IF NOT EXISTS member_daily_tag ON member_daily (tag, date)`,
     `CREATE TABLE IF NOT EXISTS meta ( key TEXT PRIMARY KEY, value TEXT )`,
     // War plans, keyed by war id (data: { strategy, optedOut, assignments, rules, updatedAt }).
-    `CREATE TABLE IF NOT EXISTS war_plans ( war_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL )`
+    `CREATE TABLE IF NOT EXISTS war_plans ( war_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL )`,
+    // Accounts (worker/auth.js). Times are epoch milliseconds; tokens are stored as SHA-256 hex only.
+    `CREATE TABLE IF NOT EXISTS users ( tag TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT, pw_alg TEXT NOT NULL, pw_iter INTEGER NOT NULL, pw_salt TEXT NOT NULL, pw_hash TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL )`,
+    `CREATE TABLE IF NOT EXISTS sessions ( id_hash TEXT PRIMARY KEY, tag TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, last_seen INTEGER NOT NULL )`,
+    `CREATE INDEX IF NOT EXISTS sessions_tag ON sessions (tag)`,
+    `CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires)`,
+    `CREATE TABLE IF NOT EXISTS verify_tickets ( id_hash TEXT PRIMARY KEY, tag TEXT NOT NULL, name TEXT, role TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
+    `CREATE TABLE IF NOT EXISTS auth_attempts ( scope TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL )`,
+    `CREATE INDEX IF NOT EXISTS auth_attempts_key ON auth_attempts (scope, key, at)`,
+    `CREATE TABLE IF NOT EXISTS role_cache ( tag TEXT PRIMARY KEY, name TEXT, role TEXT, in_clan INTEGER NOT NULL, checked INTEGER NOT NULL )`
 ];
 
 let ready = null;

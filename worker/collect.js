@@ -4,9 +4,10 @@
  * Between hourly runs, `warOnly` runs refresh just the wars around their
  * deadlines (see warDeadlineSoon), so a war's final attacks aren't lost.
  */
-import { CocApi, encodeTag, parseCocDate } from './coc.js';
+import { CocApi, encodeTag, parseCocDate, isoDay } from './coc.js';
 import { storeClan, storeWar, storeRaid, setMeta } from './store.js';
 import { clanWarProfile } from './opponent.js';
+import { invalidateRoleCache } from './auth.js';
 
 export async function collect(env, { warOnly = false } = {}) {
     const db = env.DB;
@@ -35,7 +36,10 @@ export async function collect(env, { warOnly = false } = {}) {
     if (!warOnly) await step('clan', async () => {
         clan = await api.get(`/clans/${tag}`);
         if (!clan) throw new Error('clan not found');
-        await storeClan(db, clan);
+        const day = isoDay();
+        await storeClan(db, clan, day);
+        // A demotion or departure seen here applies to signed-in users at once.
+        await invalidateRoleCache(db, day);
         return `${(clan.memberList || []).length} members`;
     });
 

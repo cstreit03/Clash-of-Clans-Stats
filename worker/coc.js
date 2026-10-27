@@ -29,6 +29,24 @@ export class CocApi {
         }
         return res.json();
     }
+
+    /**
+     * Checks a player's in-game API token (Settings > More Settings > API Token).
+     * Returns 'ok', 'invalid' or 'notFound'. The token is only forwarded: it is
+     * never logged, stored or put in an error message.
+     */
+    async verifyPlayerToken(tag, token) {
+        const res = await fetch(`${this.base}/players/${encodeTag(tag)}/verifytoken`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token })
+        });
+        if (res.status === 404) return 'notFound';
+        if (!res.ok) throw new Error(`CoC API ${res.status} for verifytoken`);
+        // The response echoes the token, so only the status field is read.
+        const data = await res.json().catch(() => null);
+        return data?.status === 'ok' ? 'ok' : 'invalid';
+    }
 }
 
 export const encodeTag = (tag) => encodeURIComponent(tag.startsWith('#') ? tag : `#${tag}`);

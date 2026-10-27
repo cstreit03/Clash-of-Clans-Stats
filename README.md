@@ -99,6 +99,16 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 
 ![Light mode](demo-images/light.png)
 
+### <img src="demo-images/icons/account.svg" width="20" height="20" alt=""> Clan accounts
+Members can create an account (**Sign in** in the header) so Leaders and Co-Leaders can do things only they should be able to. Nobody hands out roles: the role always comes from the game.
+
+1. **Prove the player is yours.** Enter your player tag and your in-game **API token** (in Clash of Clans: *Settings > More Settings > API Token > Show > Copy*). The Worker checks it with Clash of Clans' official `verifytoken` endpoint and confirms the player is in the clan right now.
+2. **Choose an email and password.** The email is only the sign-in name; no emails are ever sent.
+
+Forgot your password? Prove the player is yours again with a fresh API token and set a new one. Each player can have one account.
+
+See [Accounts: security model](#accounts-security-model) for the details.
+
 ## How it works
 
 ```
@@ -119,7 +129,7 @@ Each hourly run stores:
 
 The API gives each attack an order but no time, so the hourly runs during battle day also record how many attacks had been made by then. The violations report uses this to tell whether an attack came before or after a base opened to anyone; when the hour can't settle it (or a war was tracked before this was recorded) the attack shows as **can't tell** rather than a guess.
 
-Only the scheduled job talks to the Clash of Clans API. The reload buttons on the dashboard just re-read the latest collected data.
+The dashboard's data comes only from the scheduled job; the reload buttons just re-read the latest collected data. The only other calls to the Clash of Clans API are for [clan accounts](#accounts-security-model): checking a player's API token, and looking up a signed-in player's current role.
 
 Setup is zero-config on the database side: `wrangler deploy` creates the D1 database, and the Worker creates its tables on first use. On a brand-new deployment the Worker also runs a first collection as soon as the site is opened, retrying every 5 minutes until it succeeds, so you don't have to wait for the top of the hour.
 
@@ -174,6 +184,42 @@ npm run dev                                # http://localhost:8787
 curl "http://localhost:8787/__scheduled"   # run the hourly job once
 ```
 
+Sign-in works locally too: browsers treat `localhost` as secure, so the `Secure` session cookie is accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
+
+## Accounts: security model
+Accounts need **no extra setup or secrets**. They use the same `COC_API_TOKEN` and `CLAN_TAG`, and the Worker creates the tables itself. Nothing secret is in the repo: sessions and verification tickets are random values stored only as SHA-256 hashes, so no signing key is needed.
+
+**Proving who you are.** The player's in-game API token is sent to the Worker once and passed straight to Clash of Clans (`POST /players/{tag}/verifytoken`). It is never stored or logged, and the game changes it after each use. The Worker then looks the player up live and requires them to be in `CLAN_TAG`. Success gives a random **verification ticket** (valid 10 minutes, single use) for the second step: creating the account, or setting a new password.
+
+**Roles are always current.** A session only says *who* you are, never what you may do. Every check looks up the player's role right now: live from the Clash of Clans API (cached for at most 5 minutes), and the hourly roster snapshot clears that cache for anyone whose role changed. If the API is down it falls back to the latest roster snapshot, but only if it's less than 2 days old. Someone who is demoted or leaves the clan loses access within 5 minutes at most, and immediately once the hourly job has seen it.
+
+**Passwords** are 10 to 256 characters (very common or one-character-repeated ones are refused) and stored with PBKDF2-SHA256, 100,000 iterations (the most Workers allow) and a random 16-byte salt per user, compared in constant time. Emails are trimmed, lower-cased and checked for format and length. Resetting a password signs out every other session.
+
+**Sessions** are 32 random bytes in a `__Host-session` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/`, no `Domain`), so page scripts can't read it and other sites can't send it. They expire after 30 days without use (at most 90 days in total). Signing out deletes the session.
+
+**Cross-site requests.** Every state-changing request must come from the site's own origin (`Origin` header) and carry `X-Requested-With: fetch`, which a form on another site can't send. Everything except the account endpoints stays `GET`-only.
+
+**Guessing and lockouts.** Failed attempts are counted per IP (`CF-Connecting-IP`) and per account in D1 (hashed, so no raw IPs or emails are kept) over 15 minutes:
+
+| What | Limit |
+|---|---|
+| Token checks (each one calls Clash of Clans) | 10 per IP |
+| Wrong API tokens for one player | 5 per player |
+| Wrong passwords | 5 per account, 20 per IP |
+| Expired/invalid tickets, or an email already in use | 10 per IP |
+
+Going over returns `429` with `Retry-After`. Because the per-account lockout can also be triggered by someone else, it only lasts 15 minutes, and a password reset (which needs the in-game token) lifts it.
+
+**What the site reveals.** Sign-in failures always say "Email or password is wrong", and unknown emails take as long to check as known ones. Whether a player already has an account is only shown *after* proving ownership of that player, so nobody can probe other players' tags. Registration does say when an email is already used (otherwise a typo would be impossible to fix), but only to someone holding a fresh ticket for a clan member, and those attempts count toward the IP limit.
+
+**Headers and hardening.** Everything under `/api/auth/` is sent with `Cache-Control: no-store`, and all API responses carry `nosniff`, `frame-ancestors 'none'`, a deny-all CSP, `Referrer-Policy`, `Permissions-Policy` and HSTS. Static files get theirs from [`public/_headers`](public/_headers): a CSP that allows scripts only from the site and the exact Chart.js / Excel / PDF files on cdnjs (no inline scripts), plus the same framing, sniffing and referrer protections. If you change a CDN script URL in `index.html` or `js/export.js`, update `_headers` too. Request bodies are limited to 4 KB of JSON, all D1 queries use bound parameters, and expired sessions, tickets, attempts and cached roles are deleted by the hourly job.
+
+**Using it in new endpoints.** `worker/auth.js` exports:
+- `requireRole(req, env, roles)`: resolves `{ tag, name, role }` when the request is signed in and the user's *current* role is one of `roles` (`'leader'`, `'coLeader'`, `'admin'` (Elder), `'member'`); otherwise throws an `Error` with `.status` 401 or 403. For non-GET requests it also enforces the CSRF rules above.
+- `getSession(req, env)`: `{ tag, name, role }` or `null` (`role` is `null` when the player is no longer in the clan).
+
+Front-end code sends state-changing requests with `apiPost()` from `public/js/store.js`, which adds the cookie and the required header.
+
 ## API
 | Endpoint | Returns |
 |---|---|
@@ -191,12 +237,22 @@ curl "http://localhost:8787/__scheduled"   # run the hourly job once
 | `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules |
 | `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly } }`. Signed-in Leaders and Co-Leaders only; every tag must be in that war, each enemy base can be assigned once |
 | `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only |
+| `GET /api/auth/me` | `{ user: { tag, name, role } }` for the signed-in user (current role), or `{ user: null }`. Never cached |
+| `POST /api/auth/verify` | `{ tag, token }` (in-game API token) → `{ ticket, tag, name, role, hasAccount, expiresIn }` |
+| `POST /api/auth/register` | `{ ticket, email, password }` → creates the account and signs in |
+| `POST /api/auth/login` | `{ email, password }` → signs in |
+| `POST /api/auth/logout` | Ends this session |
+| `POST /api/auth/reset` | `{ ticket, password }` → new password, signs out all other sessions, signs in |
+
+`POST` requests need `Content-Type: application/json`, `X-Requested-With: fetch` and a same-origin `Origin` header. Errors are `{ error, field? }` with a 4xx status.
 
 ## Project layout
 ```
 public/       Static dashboard (HTML, CSS, JS modules; no build step)
   js/views/   One module per page
   js/predict.js  War outcome simulation
+  _headers    Security headers for the static files
 worker/       Cloudflare Worker: API, scheduled collector, D1 schema
+  auth.js     Clan accounts: verification, sessions, current-role checks
 wrangler.toml Worker name, clan tag, cron schedule, D1 binding
 ```

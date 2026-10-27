@@ -3,7 +3,7 @@
  * Routes are hash-based (#/wars/war_2026...) so the static site needs no server routing.
  */
 import { store, loadAll, collectError } from './store.js';
-import { icons, timeAgo, prefs } from './util.js';
+import { icons, timeAgo, prefs, esc, roleNames } from './util.js';
 import { destroyCharts } from './charts.js';
 import * as overview from './views/overview.js';
 import * as members from './views/members.js';
@@ -13,6 +13,7 @@ import * as war from './views/war.js';
 import * as cwl from './views/cwl.js';
 import * as raids from './views/raids.js';
 import * as reports from './views/reports.js';
+import * as account from './views/account.js';
 
 const NAV = [
     { path: '', label: 'Overview', icon: icons.overview },
@@ -33,6 +34,7 @@ function route() {
         case 'cwl': return { view: cwl, section, params: { season: a, tab: b } };
         case 'raids': return { view: raids, section, params: { start: a } };
         case 'reports': return { view: reports, section, params: { id: a, arg: b } };
+        case 'account': return { view: account, section, params: { mode: a } };
         default: return { view: overview, section: '' };
     }
 }
@@ -64,6 +66,7 @@ function render({ keepScroll = false } = {}) {
 }
 
 function renderHeader() {
+    renderAccount();
     const c = store.clan;
     if (c) {
         document.getElementById('clanName').textContent = c.name;
@@ -117,6 +120,45 @@ function currentTheme() {
         || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }
 
+/** Header account control: "Sign in", or the user's name + role with a menu to sign out. */
+function renderAccount() {
+    const el = document.getElementById('account');
+    const s = store.session;
+    if (!s) {
+        el.innerHTML = `<a class="btn account-btn" href="#/account">${icons.user}<span class="account-label">Sign in</span></a>`;
+        return;
+    }
+    const role = s.role ? roleNames[s.role] || s.role : 'Not in the clan';
+    // A fresh wrapper per render, so listeners never pile up on #account.
+    el.innerHTML = `<div class="account-wrap">
+        <button type="button" class="btn account-btn" id="accountBtn" aria-expanded="false" aria-controls="accountMenu"
+            aria-label="Account: ${esc(s.name)}, ${esc(role)}">
+            ${icons.user}<span class="account-label"><span class="account-name">${esc(s.name)}</span><span class="account-role">${esc(role)}</span></span>
+        </button>
+        <div class="account-menu" id="accountMenu" hidden>
+            <p class="account-who"><b>${esc(s.name)}</b><span>${esc(s.tag)} · ${esc(role)}</span></p>
+            <a href="#/account" class="account-item">Your account</a>
+            <button type="button" class="account-item" id="signOutMenu">Sign out</button>
+        </div></div>`;
+    const wrap = el.firstElementChild;
+    const btn = el.querySelector('#accountBtn');
+    const menu = el.querySelector('#accountMenu');
+    const setOpen = (open, focusBtn = false) => {
+        menu.hidden = !open;
+        btn.setAttribute('aria-expanded', String(open));
+        if (open) menu.querySelector('.account-item').focus();
+        else if (focusBtn) btn.focus();
+    };
+    btn.addEventListener('click', () => setOpen(menu.hidden));
+    menu.addEventListener('click', (e) => { if (e.target.closest('a')) setOpen(false); });
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); setOpen(false, true); } });
+    wrap.addEventListener('focusout', (e) => { if (e.relatedTarget && !wrap.contains(e.relatedTarget)) setOpen(false); });
+    el.querySelector('#signOutMenu').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        await account.signOut();
+    });
+}
+
 function renderThemeButton() {
     const btn = document.getElementById('themeBtn');
     const dark = currentTheme() === 'dark';
@@ -138,6 +180,17 @@ async function boot() {
     });
     renderThemeButton();
     renderNav(route().section);
+    document.addEventListener('click', (e) => {
+        const menu = document.getElementById('accountMenu');
+        if (menu && !menu.hidden && !e.target.closest('#account')) {
+            menu.hidden = true;
+            document.getElementById('accountBtn')?.setAttribute('aria-expanded', 'false');
+        }
+    });
+    window.addEventListener('session-change', (e) => {
+        renderAccount();
+        if (e.detail?.rerender) render({ keepScroll: true });
+    });
     document.getElementById('main').innerHTML = '<div class="kpis"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
 
     await loadAll();

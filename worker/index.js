@@ -9,16 +9,40 @@ import { ensureSchema } from './schema.js';
 import { getMeta, setMeta } from './store.js';
 import * as api from './api.js';
 import * as plans from './plans.js';
-import { requireRole } from './auth.js';
+import { requireRole, handleAuth, cleanupAuth } from './auth.js';
 
 const json = (body, status = 200, maxAge = 60) => new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${maxAge}` }
 });
 
+/**
+ * Added to every /api response (static files get theirs from public/_headers).
+ * JSON is never meant to be rendered or framed.
+ */
+const API_SECURITY_HEADERS = {
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    'Strict-Transport-Security': 'max-age=31536000'
+};
+
+function withSecurityHeaders(res) {
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) out.headers.set(k, v);
+    return out;
+}
+
 async function handleApi(req, env, url) {
     const db = env.DB;
     const path = url.pathname.replace(/^\/api\/?/, '');
+
+    // Accounts: the only routes that accept POST (each checks CSRF itself); never cached.
+    if (path.startsWith('auth/')) return handleAuth(req, env, path.slice('auth/'.length));
 
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405, 0);
@@ -79,9 +103,9 @@ export default {
             try {
                 await ensureSchema(env.DB);
                 await bootstrap(env, ctx);
-                return await handleApi(req, env, url);
+                return withSecurityHeaders(await handleApi(req, env, url));
             }
-            catch (e) { console.error(e); return json({ error: e.message }, 500, 0); }
+            catch (e) { console.error(e); return withSecurityHeaders(json({ error: e.message }, 500, 0)); }
         }
         return env.ASSETS.fetch(req);
     },
@@ -91,6 +115,7 @@ export default {
     async scheduled(event, env, ctx) {
         ctx.waitUntil(ensureSchema(env.DB).then(async () => {
             const at = new Date(event.scheduledTime);
+            if (at.getUTCMinutes() < 5) await cleanupAuth(env.DB).catch(e => console.error('auth cleanup', e.message));
             const r = at.getUTCMinutes() < 5 ? await collect(env)
                 : await warDeadlineSoon(env.DB, at) ? await collect(env, { warOnly: true }) : null;
             if (r) console.log('collect', JSON.stringify(r.steps));
