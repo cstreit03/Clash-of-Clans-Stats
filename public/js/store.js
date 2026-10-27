@@ -37,6 +37,7 @@ export async function loadAll() {
 
 export const fetchMembersOn = (date) => getJSON(`api/members?date=${encodeURIComponent(date)}`);
 export const fetchPlayer = (tag) => getJSON(`api/players/${encodeURIComponent(tag)}`);
+export const fetchDonations = (from) => getJSON(from ? `api/donations?from=${encodeURIComponent(from)}` : 'api/donations');
 
 /** First error of the last collection run when it failed to fetch the clan. */
 export function collectError() {

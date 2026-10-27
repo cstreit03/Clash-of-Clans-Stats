@@ -60,6 +60,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
 | Donations | Donated, received, net and ratio for any snapshot date |
+| Inactive members | Current members flagged for missed war attacks, low donations or low troops received over a time range, with adjustable thresholds; donations are summed across season resets and counted only since a member joined. Filter by war type, show only flagged or everyone |
 | Raid Weekends | Capital gold per weekend and a player-by-weekend gold sheet |
 | Roster composition | Town Hall levels, roles and leagues |
 
@@ -171,6 +172,7 @@ curl "http://localhost:8787/__scheduled"   # run the hourly job once
 | `GET /api/raids` | Raid Weekends |
 | `GET /api/history` | Daily clan counters, joins/leaves, war log |
 | `GET /api/players/:tag` | One member's daily history |
+| `GET /api/donations?from=YYYY-MM-DD` | Every member's daily donated/received counters from that day on (all days if omitted) |
 | `GET /api/status` | Result of the last collection |
 
 ## Project layout

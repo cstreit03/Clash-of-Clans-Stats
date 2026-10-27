@@ -28,6 +28,7 @@ async function handleApi(req, env, url) {
         case 'raids': return json(await api.getRaids(db));
         case 'cwl': return json(await api.getCwl(db));
         case 'history': return json(await api.getHistory(db));
+        case 'donations': return json(await api.getDonations(db, url.searchParams.get('from')));
         case 'status': return json(await api.getStatus(db), 200, 0);
     }
     if (path.startsWith('players/')) {
