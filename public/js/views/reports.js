@@ -208,7 +208,7 @@ const REPORTS = [
                     <div class="stack" style="gap:6px">
                     ${one.plan.saved
                         ? `<p class="note">Saved plan${one.plan.updatedBy?.name ? ` by ${esc(one.plan.updatedBy.name)}` : ''}${one.plan.updatedAt ? `, updated ${timeAgo(one.plan.updatedAt)}` : ''}.${one.plan.optedOut.length ? ` Opted out: ${esc(one.plan.optedOut.map(t => nameOf(one.war, t)).join(', '))}.` : ''}</p>`
-                        : `<p class="note"><b>No plan saved for this war</b>, so the default mirror plan is used with nobody opted out${one.plan.frozen ? ', with the default rules from when the war ended' : ''}.</p>`}
+                        : `<p class="note"><b>No plan saved for this war</b>, so the default mirror plan is used with nobody opted out.</p>`}
                     ${untimed ? '<p class="note">This war has no hourly timing, so off-target attacks that depend on the time left show as “Can’t tell”.</p>' : ''}</div>`
                 : `<h2 class="card-title">Plans for these wars</h2>
                     <p class="note" style="margin-top:6px">${results.length} regular war${results.length === 1 ? '' : 's'}, ${fmtDate(parseCoc(list[list.length - 1].startTime))} to ${fmtDate(parseCoc(list[0].startTime))}. ${

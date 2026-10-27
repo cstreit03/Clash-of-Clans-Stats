@@ -20,7 +20,6 @@ export function planCardHtml(war) {
     </section>`;
 }
 
-const rulesText = (r) => `First attack on your own base. Anyone may attack a base its assigned attacker hasn't hit once ${esc(r.openHoursLeft)} hours or fewer are left. A base its attacker hit without three stars can be cleaned up${r.cleanupSecondAttackOnly ? ' with a second attack' : ''}. Anything else is a violation.`;
 
 /** Shown instead of the plan when it can't be read: signed out, not a clan member, loading or failed. */
 export function plansLockedHtml(state) {
@@ -58,7 +57,7 @@ export function mountPlanCard(root, war) {
     const savedNote = () => {
         const stored = store.warPlans.plans[war.id];
         if (!stored) return '<p class="note">No plan saved for this war yet: everyone attacks their mirror base and nobody is opted out.</p>';
-        if (stored.frozen) return '<p class="note">No plan was saved for this war. It keeps the default rules it ended with: mirror, nobody opted out.</p>';
+        if (stored.frozen) return '<p class="note">No plan was saved for this war: everyone attacked their mirror base and nobody was opted out.</p>';
         const when = stored.updatedAt ? `<span title="${esc(fmtDate(new Date(stored.updatedAt)))}">${esc(timeAgo(stored.updatedAt))}</span>` : '';
         return `<p class="note" data-plan-saved>Saved${stored.updatedBy?.name ? ` by <b>${esc(stored.updatedBy.name)}</b>` : ''}${when ? `, ${when}` : ''}.</p>`;
     };
@@ -68,7 +67,7 @@ export function mountPlanCard(root, war) {
     let owners = baseOwners(war, draft);
     let dirty = false, open = false;
     let menuFor = null;   // member whose "Add target" menu is open
-    let shiftFrom = null, shiftBy = null;   // the shift controls' values while editing
+    let shiftFrom = null, shiftBy = null, shiftDir = 'up';   // the shift controls' values while editing
 
     const setStatus = (text, tone = '') => {
         const el = $('[data-plan-status]');
@@ -96,14 +95,16 @@ export function mountPlanCard(root, war) {
         const outPos = ours.filter(m => draft.optedOut.includes(m.tag)).map(m => m.mapPosition);
         const from = shiftFrom ?? (outPos.length ? Math.min(...outPos) + 1 : 2);
         const by = shiftBy ?? 1;
-        const start = Math.max(1, from - by);
+        const start = shiftDir === 'up' ? Math.max(1, from - by) : from + by;
         return `<div class="plan-shift">
             <label class="field"><span>Shift members from</span>
-                <select class="select" data-shift="from">${ours.filter(m => m.mapPosition > 1).map(m => `<option value="${m.mapPosition}" ${m.mapPosition === from ? 'selected' : ''}>#${m.mapPosition} ${esc(m.name)}</option>`).join('')}</select></label>
-            <label class="field"><span>up by</span>
+                <select class="select" data-shift="from">${ours.map(m => `<option value="${m.mapPosition}" ${m.mapPosition === from ? 'selected' : ''}>#${m.mapPosition} ${esc(m.name)}</option>`).join('')}</select></label>
+            <label class="field"><span>Direction</span>
+                <select class="select" data-shift="dir"><option value="up" ${shiftDir === 'up' ? 'selected' : ''}>Up (toward #1)</option><option value="down" ${shiftDir === 'down' ? 'selected' : ''}>Down</option></select></label>
+            <label class="field"><span>By</span>
                 <input class="input input-num" type="number" min="1" max="${war.teamSize - 1}" step="1" data-shift="by" value="${by}"></label>
             <button type="button" class="btn" data-plan-act="shift">Shift</button>
-            <p class="note">#${from} takes #${start}, and each member below takes the next base in order, skipping opted-out members and bases already taken above #${from}.</p>
+            <p class="note">${start <= war.teamSize ? `#${from} takes #${start}, and each member below takes the next base in order` : `Members from #${from} would move past the last base`}, skipping opted-out members and bases already taken above #${from}.${shiftDir === 'down' ? ' Members at the bottom with no base left get none.' : ''}</p>
         </div>`;
     };
 
@@ -223,22 +224,16 @@ export function mountPlanCard(root, war) {
         $('[data-plan-body]').innerHTML = `
             ${savedNote()}
             <details class="disclosure" data-plan-details ${open ? 'open' : ''}>
-                <summary>${editing ? 'Edit targets and rules' : 'Targets and rules'}</summary>
+                <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
-                    <p class="note">${rulesText(draft.rules)}</p>
-                    ${editing ? `<div class="controls">
-                            <label class="field"><span>Open to anyone with hours left</span>
-                                <input class="input input-num" type="number" min="0" max="24" step="0.5" data-rule="openHoursLeft" value="${esc(draft.rules.openHoursLeft)}"></label>
-                            <label class="check"><input type="checkbox" class="check-input" data-rule="cleanupSecondAttackOnly" ${draft.rules.cleanupSecondAttackOnly ? 'checked' : ''}>Clean-up with second attacks only</label>
-                        </div>
-                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. Shift the members below up to fill the gap, then use “+ Add target” to give a free base to someone as a second target (up to ${MAX_TARGETS} each). Remove a target with its ×.</p>
+                    ${editing ? `
+                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. Shift members up or down to fill gaps, then use “+ Add target” to give a free base to someone as a second target (up to ${MAX_TARGETS} each). Remove a target with its ×.</p>
                         ${shiftControls()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
                             <button type="button" class="btn btn-primary" data-plan-act="save">Save plan</button>
                             <button type="button" class="btn" data-plan-act="mirror">Reset to mirror</button>
                             ${dirty ? '<button type="button" class="btn" data-plan-act="undo">Undo changes</button>' : ''}
-                            <button type="button" class="btn" data-plan-act="defaults">Use these rules by default</button>
                         </div>` : ''}
                 </div>
             </details>`;
@@ -271,14 +266,9 @@ export function mountPlanCard(root, war) {
             if (!Number.isInteger(v) || v < 1 || v >= war.teamSize) { setStatus(`Shift by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
             shiftBy = v;
             draw('[data-shift="by"]');
-        } else if (t.dataset.rule === 'cleanupSecondAttackOnly') {
-            draft.rules = { ...draft.rules, cleanupSecondAttackOnly: t.checked };
-            commit(`[data-rule="cleanupSecondAttackOnly"]`);
-        } else if (t.dataset.rule === 'openHoursLeft') {
-            const v = parseFloat(t.value);
-            if (Number.isNaN(v) || v < 0 || v > 24) { setStatus('Hours left must be between 0 and 24.', 'down'); return; }
-            draft.rules = { ...draft.rules, openHoursLeft: v };
-            commit(`[data-rule="openHoursLeft"]`);
+        } else if (t.dataset.shift === 'dir') {
+            shiftDir = t.value === 'down' ? 'down' : 'up';
+            draw('[data-shift="dir"]');
         }
     });
     card.addEventListener('click', async (e) => {
@@ -302,7 +292,8 @@ export function mountPlanCard(root, war) {
             const from = Number(card.querySelector('[data-shift="from"]').value);
             const by = Number(card.querySelector('[data-shift="by"]').value);
             if (!Number.isInteger(by) || by < 1 || by >= war.teamSize) { setStatus(`Shift by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
-            owners = shiftOwners(war, draft.optedOut, owners, from, by);
+            const dir = card.querySelector('[data-shift="dir"]').value === 'down' ? -1 : 1;
+            owners = shiftOwners(war, draft.optedOut, owners, from, by * dir);
             commit('[data-plan-act="shift"]');
         } else if (act === 'mirror') {
             owners = mirrorOwners(war, draft.optedOut);
@@ -312,20 +303,15 @@ export function mountPlanCard(root, war) {
             dirty = false;
             setStatus('Changes undone.');
             draw('[data-plan-act="save"]');
-        } else if (act === 'save' || act === 'defaults') {
+        } else if (act === 'save') {
             btn.disabled = true;
             setStatus('Saving…');
             try {
-                if (act === 'save') {
-                    const { strategy, optedOut, assignments, rules } = draft;
-                    const saved = await saveWarPlan(war.id, { strategy, optedOut, assignments, rules });
-                    reset(effectivePlan(saved, store.warPlans.defaults));
-                    dirty = false;
-                            setStatus('Plan saved for the whole clan.', 'up');
-                } else {
-                    await saveWarPlan('defaults', { rules: draft.rules });
-                    setStatus('Default rules saved: wars that haven\'t ended and have no saved plan use them.', 'up');
-                }
+                const { strategy, optedOut, assignments } = draft;
+                const saved = await saveWarPlan(war.id, { strategy, optedOut, assignments, rules: draft.rules });
+                reset(effectivePlan(saved, store.warPlans.defaults));
+                dirty = false;
+                setStatus('Plan saved for the whole clan.', 'up');
                 draw(`[data-plan-act="${act}"]`);
             } catch (err) {
                 const why = err.status === 401 ? 'you are signed out. Sign in again and retry.' : err.message;

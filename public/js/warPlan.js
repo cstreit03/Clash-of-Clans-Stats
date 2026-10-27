@@ -43,7 +43,8 @@ export function effectivePlan(stored, defaults) {
         strategy: stored?.strategy === 'custom' ? 'custom' : 'mirror',
         optedOut: [...(stored?.optedOut || [])],
         assignments: Object.fromEntries(Object.entries(stored?.assignments || {}).map(([k, v]) => [k, [...v]])),
-        rules: cleanRules({ ...DEFAULT_RULES, ...(defaults?.rules || {}), ...(stored?.rules || {}) }),
+        // The clan always plays by the same rules, so stored or default rule settings are ignored.
+        rules: cleanRules({ ...DEFAULT_RULES }),
         saved: !!stored,
         updatedAt: stored?.updatedAt || null
     };
@@ -92,10 +93,12 @@ export const MAX_TARGETS = 2;
 
 /**
  * "Shift" helper: members at map position `from` and below (not opted out)
- * take the enemy bases in order, starting `by` places higher: with #3 and #6
- * opted out, shifting from #4 by 1 gives #4 → #3, #5 → #4, #7 → #5, #8 → #6…
- * Their old bases are freed first, and bases kept by members above `from`
- * are skipped. Bases left over at the bottom stay free to give out.
+ * take the enemy bases in order, starting `by` places away: up toward #1
+ * when `by` is positive, down when it's negative. With #3 and #6 opted out,
+ * shifting from #4 up 1 gives #4 → #3, #5 → #4, #7 → #5, #8 → #6…; shifting
+ * from #4 down 1 gives #4 → #5, #5 → #6… Their old bases are freed first,
+ * and bases kept by members above `from` are skipped. Members who run out of
+ * bases are left without one, and leftover bases stay free to give out.
  */
 export function shiftOwners(war, optedOut, owners, from = 1, by = 1) {
     const out = new Set(optedOut);
@@ -134,8 +137,6 @@ export function planSummary(war, plan) {
         plan.optedOut.length ? `${plan.optedOut.length} opted out` : 'nobody opted out'];
     if (moved && plan.strategy === 'mirror') parts.push(`${moved} base${moved === 1 ? '' : 's'} reassigned`);
     if (none) parts.push(`${none} base${none === 1 ? '' : 's'} unassigned`);
-    parts.push(`open to anyone with ≤${plan.rules.openHoursLeft} h left`,
-        plan.rules.cleanupSecondAttackOnly ? 'clean-up with second attacks only' : 'clean-up with any attack');
     return parts.join(' · ');
 }
 

@@ -24,13 +24,13 @@ Each tracked war opens a breakdown: scoreboard, prediction (with how it was calc
 
 #### War plan
 Regular wars (two attacks each) have a **war plan** on the war page, shared inside the clan. Plans are **private to clan members**: you need to be signed in (see [Clan accounts](#accounts-security-model)) with a player who is in the clan right now to see them (everyone else sees "Sign in as a clan member to see war plans"; the rest of the war page stays public). By default it's **mirror**: everyone's target is the enemy base at their own map position. Leaders and Co-Leaders (signed in) can:
-- mark members who are **opted out** of the war, and pick who takes their base (a member can end up with more than one), or press **Shift targets** to move everyone below them up one, with the leftover bottom bases going to the bottom members
-- switch to **custom** and set the attacker for every enemy base
-- set the rules: how many hours before the end a base opens to anyone (8 by default), and whether clean-up is limited to second attacks; **Use these rules by default** saves them for wars that haven't ended and have no plan of their own
+- see the line-up as a table (position, name, Town Hall, opted out, targets). Each member's targets show as chips with an **×** to remove; **+ Add target** lists only bases nobody has yet (position, name, Town Hall), up to two per member
+- tick who is **opted out**, which frees their base
+- **shift** members from a chosen position **up** (toward #1) or **down** by any number: each member from there takes the next base in order, skipping opted-out members and bases already taken above; leftover bases stay free to give out
 
-The rules checked: your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
+The rules are fixed and always apply (there's nothing to set): your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
 
-The card shows who saved the plan and when. If two people edit at once, the second save is refused ("Someone else saved this plan") and offers to load the latest version, so nobody overwrites a plan they haven't seen. Once a war has ended its plan is part of the record: only the **Leader** can still change it, and a war that ended without a saved plan keeps the default rules it was played under, so changing the defaults later doesn't rewrite past violation reports.
+The card shows who saved the plan and when. If two people edit at once, the second save is refused ("Someone else saved this plan") and offers to load the latest version, so nobody overwrites a plan they haven't seen. Once a war has ended its plan is part of the record: only the **Leader** can still change it.
 
 #### How the prediction works
 Every remaining attack is simulated 2,000 times (1,200 for wars bigger than 30 v 30):
