@@ -22,6 +22,14 @@ Each tracked war opens a breakdown: scoreboard, prediction (with how it was calc
 
 ![War detail](demo-images/war-detail.png)
 
+#### War plan
+Regular wars (two attacks each) have a **war plan** on the war page, shared by the whole clan. By default it's **mirror**: everyone's target is the enemy base at their own map position. Leaders and Co-Leaders (signed in) can:
+- mark members who are **opted out** of the war, and pick who takes their base (a member can end up with more than one), or press **Shift targets** to move everyone below them up one, with the leftover bottom bases going to the bottom members
+- switch to **custom** and set the attacker for every enemy base
+- set the rules: how many hours before the end a base opens to anyone (8 by default), and whether clean-up is limited to second attacks; **Use these rules by default** saves them for wars without their own plan
+
+The rules checked: your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. Everyone can see the plan; **Check violations** opens the report below for that war.
+
 #### How the prediction works
 Every remaining attack is simulated 2,000 times (1,200 for wars bigger than 30 v 30):
 - **Attacker skill.** Our clan's level comes from its war log. Each member is then adjusted up or down from that level by their own tracked attacks, allowing for the Town Halls they hit. The opponent's level comes from **their public war log**, which the Worker fetches when a war starts. If their log is private, it comes from how our recent opponents performed against us (a private log hides losses, so a win count alone isn't used).
@@ -57,6 +65,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 |---|---|
 | Member war performance | Attacks used/missed, usage %, stars, avg stars, 3-star rate, avg destruction, TH targeted, stars conceded. Filter by time range, war type, current/former members |
 | Clan war statistics | Record and win rate, star rate, wins/losses/draws by month, stars won per war, every war result |
+| War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out |
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
 | Donations | Donated, received, net and ratio for any snapshot date |
@@ -104,6 +113,8 @@ Each hourly run stores:
 - the CWL group and all of its wars
 - the latest raid weekends
 - the public war log, which is also used to finalise wars whose last snapshot was taken before they ended
+
+The API gives each attack an order but no time, so the hourly runs during battle day also record how many attacks had been made by then. The violations report uses this to tell whether an attack came before or after a base opened to anyone; when the hour can't settle it (or a war was tracked before this was recorded) the attack shows as **can't tell** rather than a guess.
 
 Only the hourly job talks to the Clash of Clans API. The reload buttons on the dashboard just re-read the latest collected data.
 
@@ -172,6 +183,10 @@ curl "http://localhost:8787/__scheduled"   # run the hourly job once
 | `GET /api/history` | Daily clan counters, joins/leaves, war log |
 | `GET /api/players/:tag` | One member's daily history |
 | `GET /api/status` | Result of the last collection |
+| `GET /api/war-plans` | All saved war plans by war id, plus the clan's default rules |
+| `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules |
+| `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly } }`. Signed-in Leaders and Co-Leaders only; every tag must be in that war, each enemy base can be assigned once |
+| `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only |
 
 ## Project layout
 ```
