@@ -66,7 +66,8 @@ export function mountPlanCard(root, war) {
     let draft = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
     // The editor works on "who has which base" and turns it back into a plan on every change.
     let owners = baseOwners(war, draft);
-    let dirty = false, open = false, adding = null;
+    let dirty = false, open = false;
+    let menuFor = null;   // member whose "Add target" menu is open
     let shiftFrom = null, shiftBy = null;   // the shift controls' values while editing
 
     const setStatus = (text, tone = '') => {
@@ -83,18 +84,12 @@ export function mountPlanCard(root, war) {
     const reset = (plan) => { draft = plan; owners = baseOwners(war, draft); };
 
     const baseText = (e) => `#${e.mapPosition} ${esc(e.name)} <span class="muted">· TH${e.townhallLevel}</span>`;
-    const optionText = (e) => `#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel}`;
-    const chip = (e) => `<span class="tp-chip">${baseText(e)}</span>`;
 
-    /** A dropdown for one of a member's targets: their current base plus every base nobody has. */
-    const slotSelect = (m, current, slot, free) => {
-        const choices = [...(current ? [current] : []), ...free].sort((a, b) => a.mapPosition - b.mapPosition);
-        return `<select class="select tp-select" data-slot="${slot}" data-member="${esc(m.tag)}" data-current="${esc(current?.tag || '')}"
-                aria-label="${slot === 0 ? 'Target' : 'Second target'} for #${m.mapPosition} ${esc(m.name)}">
-            <option value="">${slot === 0 ? 'No target' : 'No second target'}</option>
-            ${choices.map(e => `<option value="${esc(e.tag)}" ${e.tag === current?.tag ? 'selected' : ''}>${optionText(e)}</option>`).join('')}
-        </select>`;
-    };
+    /** A chosen target in a member's Targets field; editors get an × to remove it. */
+    const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel}">
+            <span class="tf-chip-text">#${e.mapPosition} ${esc(e.name)}</span>
+            ${editing ? `<button type="button" class="tf-remove" data-remove="${esc(e.tag)}" data-member="${esc(m.tag)}" aria-label="Remove #${e.mapPosition} ${esc(e.name)} from ${esc(m.name)}">×</button>` : ''}
+        </span>`;
 
     /** Shift controls: defaults to just below the first opted-out member, moving up 1. */
     const shiftControls = () => {
@@ -120,34 +115,109 @@ export function mountPlanCard(root, war) {
             const mine = (targets.get(m.tag) || []).map(t => enemy.get(t)).sort((a, b) => a.mapPosition - b.mapPosition);
             const isOut = out.has(m.tag);
             const optCell = editing
-                ? `<label class="plan-opt"><input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''}><span class="plan-opt-text">Opted out</span><span class="sr-only"> (${esc(m.name)})</span></label>`
-                : isOut ? '<span class="badge warn">Opted out</span>' : '';
-            let cell;
-            if (isOut) cell = '<span class="muted">Sitting out</span>';
-            else if (!editing) cell = mine.length ? `<span class="tp-chips">${mine.map(chip).join('')}</span>` : '<span class="down">No target</span>';
-            else {
-                const second = mine.length > 1 || adding === m.tag;
-                cell = `<span class="tp-slots">
-                    ${slotSelect(m, mine[0], 0, free)}
-                    ${second ? slotSelect(m, mine[1], 1, free)
-                        : mine.length && free.length ? `<button type="button" class="btn btn-sm" data-plan-act="add" data-member="${esc(m.tag)}" aria-label="Add a second target for #${m.mapPosition} ${esc(m.name)}">+ 2nd</button>` : ''}
-                </span>`;
-            }
-            return `<li class="plan-row${isOut ? ' out' : ''}">
-                <span class="plan-pos">${m.mapPosition}</span>
-                <span class="plan-member">${esc(m.name)} <span class="muted">· TH${m.townhallLevel}</span></span>
-                <span class="plan-optcell">${optCell}</span>
-                <span class="plan-targets">${cell}</span>
-            </li>`;
+                ? `<input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''} aria-label="${esc(m.name)} opted out">`
+                : isOut ? '<span class="badge warn">Opted out</span>' : '<span class="muted">—</span>';
+            const canAdd = editing && !isOut && mine.length < MAX_TARGETS && free.length;
+            const field = isOut ? '<span class="muted">Sitting out</span>'
+                : `<div class="tf${editing ? ' editing' : ''}">
+                    ${mine.map(e => targetChip(m, e, editing)).join('')}
+                    ${!mine.length && !canAdd ? '<span class="down">No target</span>' : ''}
+                    ${canAdd ? `<button type="button" class="tf-add" data-tf-open="${esc(m.tag)}" aria-haspopup="listbox" aria-expanded="${menuFor === m.tag}" aria-label="Add a target for #${m.mapPosition} ${esc(m.name)}">+ Add target</button>` : ''}
+                </div>`;
+            return `<tr${isOut ? ' class="plan-out"' : ''}>
+                <td class="num">${m.mapPosition}</td>
+                <td class="name">${esc(m.name)}</td>
+                <td class="num">${m.townhallLevel}</td>
+                <td class="center">${optCell}</td>
+                <td class="plan-targets">${field}</td>
+            </tr>`;
         }).join('');
-        return `<div class="plan-list">
-                <div class="plan-head" aria-hidden="true"><span>Pos</span><span>Our member</span><span>Opted out</span><span>Targets</span></div>
-                <ol class="plan-rows" aria-label="Our line-up and each member's targets">${rows}</ol>
-            </div>
+        return `<div class="table-wrap" data-plan-scroll><table class="table plan-table">
+                <caption class="sr-only">Our line-up and each member's targets</caption>
+                <thead><tr><th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th><th scope="col" class="center">Opted out</th><th scope="col">Targets</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table></div>
             ${free.length ? `<p class="note"><span class="badge warn">${free.length} without an attacker</span> ${free.map(e => baseText(e)).join(', ')}</p>` : ''}`;
     };
 
+    /*
+     * The "Add target" menu floats over the page (fixed position), so it isn't
+     * cut off by the table's sideways scroll and doesn't push rows down.
+     */
+    const menu = document.createElement('div');
+    menu.className = 'tf-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    card.append(menu);
+    const closeMenu = (refocus = true) => {
+        if (!menuFor) return;
+        const tag = menuFor;
+        menuFor = null;
+        menu.hidden = true;
+        const btn = card.querySelector(`[data-tf-open="${tag}"]`);
+        btn?.setAttribute('aria-expanded', 'false');
+        if (refocus) btn?.focus();
+    };
+    /** Under the button, or above it when there isn't room; kept on screen. */
+    const place = (btn) => {
+        const r = btn.getBoundingClientRect(), w = Math.min(300, innerWidth - 16);
+        menu.style.width = `${w}px`;
+        menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+        const h = menu.offsetHeight, below = innerHeight - r.bottom - 8;
+        menu.style.top = `${below >= Math.min(h, 240) || r.top < below ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
+    };
+    const openMenu = (btn) => {
+        const m = member.get(btn.dataset.tfOpen);
+        const free = theirs.filter(e => !owners.get(e.tag));
+        menuFor = m.tag;
+        btn.setAttribute('aria-expanded', 'true');
+        menu.setAttribute('aria-label', `Unassigned bases for #${m.mapPosition} ${m.name}`);
+        menu.innerHTML = free.map(e => `<button type="button" role="option" class="tf-option" data-choose="${esc(e.tag)}">
+                <span class="tf-opt-pos">#${e.mapPosition}</span><span class="tf-opt-name">${esc(e.name)}</span><span class="tf-opt-th">TH${e.townhallLevel}</span>
+            </button>`).join('');
+        menu.hidden = false;
+        place(btn);
+        menu.querySelector('.tf-option')?.focus();
+    };
+    menu.addEventListener('click', (e) => {
+        const opt = e.target.closest('[data-choose]');
+        if (!opt || !menuFor) return;
+        const tag = menuFor;
+        closeMenu(false);
+        owners.set(opt.dataset.choose, tag);
+        commit(`[data-tf-open="${tag}"], [data-member="${tag}"][data-remove]`);
+    });
+    menu.addEventListener('keydown', (e) => {
+        const opts = [...menu.querySelectorAll('.tf-option')];
+        const i = opts.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') { e.preventDefault(); opts[Math.min(opts.length - 1, i + 1)]?.focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); opts[Math.max(0, i - 1)]?.focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); opts[0]?.focus(); }
+        else if (e.key === 'End') { e.preventDefault(); opts.at(-1)?.focus(); }
+        else if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') e.preventDefault(); closeMenu(e.key === 'Escape'); }
+    });
+    // Close when clicking elsewhere. On scroll or resize (phones resize as the
+    // address bar moves) the menu follows its button, closing once it's off screen.
+    const onDocClick = (e) => { if (menuFor && !menu.contains(e.target) && !e.target.closest('[data-tf-open]')) closeMenu(false); };
+    const onMove = (e) => {
+        if (!menuFor || (e.target instanceof Node && menu.contains(e.target))) return;
+        const btn = card.querySelector(`[data-tf-open="${menuFor}"]`);
+        const r = btn?.getBoundingClientRect();
+        if (!r || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) closeMenu(false);
+        else place(btn);
+    };
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('scroll', onMove, true);
+    addEventListener('resize', onMove);
+    const stopWatching = () => {
+        document.removeEventListener('click', onDocClick, true);
+        document.removeEventListener('scroll', onMove, true);
+        removeEventListener('resize', onMove);
+    };
+
     const draw = (focus) => {
+        if (!card.isConnected) { stopWatching(); return; }
+        closeMenu(false);
         const editing = canEdit();
         $('[data-plan-sub]').textContent = planSummary(war, draft);
         $('[data-plan-body]').innerHTML = `
@@ -161,7 +231,7 @@ export function mountPlanCard(root, war) {
                                 <input class="input input-num" type="number" min="0" max="24" step="0.5" data-rule="openHoursLeft" value="${esc(draft.rules.openHoursLeft)}"></label>
                             <label class="check"><input type="checkbox" class="check-input" data-rule="cleanupSecondAttackOnly" ${draft.rules.cleanupSecondAttackOnly ? 'checked' : ''}>Clean-up with second attacks only</label>
                         </div>
-                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. Shift the members below up to fill the gap, then give any free base to someone as a second target with “+ 2nd”. Target dropdowns only list bases nobody has yet.</p>
+                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. Shift the members below up to fill the gap, then use “+ Add target” to give a free base to someone as a second target (up to ${MAX_TARGETS} each). Remove a target with its ×.</p>
                         ${shiftControls()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
@@ -188,19 +258,11 @@ export function mountPlanCard(root, war) {
             // Opting out frees the member's bases; opting back in returns their mirror base if it's free.
             if (t.checked) {
                 for (const [b, a] of owners) if (a === tag) owners.set(b, null);
-                if (adding === tag) adding = null;
             } else {
                 const mirror = theirs.find(x => x.mapPosition === member.get(tag)?.mapPosition);
                 if (mirror && !owners.get(mirror.tag)) owners.set(mirror.tag, tag);
             }
             commit(`[data-opt="${tag}"]`);
-        } else if (t.dataset.slot) {
-            // Swap this slot's base for the chosen free one (or none).
-            const tag = t.dataset.member;
-            if (t.dataset.current) owners.set(t.dataset.current, null);
-            if (t.value) owners.set(t.value, tag);
-            if (adding === tag) adding = null;
-            commit(`[data-member="${tag}"][data-slot="${t.dataset.slot}"]`);
         } else if (t.dataset.shift === 'from') {
             shiftFrom = Number(t.value);
             draw('[data-shift="from"]');
@@ -220,27 +282,34 @@ export function mountPlanCard(root, war) {
         }
     });
     card.addEventListener('click', async (e) => {
+        const opener = e.target.closest('[data-tf-open]');
+        if (opener) {
+            if (menuFor === opener.dataset.tfOpen) closeMenu();
+            else { closeMenu(false); openMenu(opener); }
+            return;
+        }
+        const remove = e.target.closest('[data-remove]');
+        if (remove) {
+            owners.set(remove.dataset.remove, null);
+            const tag = remove.dataset.member;
+            commit(`[data-tf-open="${tag}"], [data-member="${tag}"][data-remove]`);
+            return;
+        }
         const btn = e.target.closest('[data-plan-act]');
         if (!btn) return;
         const act = btn.dataset.planAct;
-        if (act === 'add') {
-            adding = btn.dataset.member;
-            draw(`[data-member="${adding}"][data-slot="1"]`);
-        } else if (act === 'shift') {
+        if (act === 'shift') {
             const from = Number(card.querySelector('[data-shift="from"]').value);
             const by = Number(card.querySelector('[data-shift="by"]').value);
             if (!Number.isInteger(by) || by < 1 || by >= war.teamSize) { setStatus(`Shift by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
             owners = shiftOwners(war, draft.optedOut, owners, from, by);
-            adding = null;
             commit('[data-plan-act="shift"]');
         } else if (act === 'mirror') {
             owners = mirrorOwners(war, draft.optedOut);
-            adding = null;
             commit('[data-plan-act="mirror"]');
         } else if (act === 'undo') {
             reset(effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults));
             dirty = false;
-            adding = null;
             setStatus('Changes undone.');
             draw('[data-plan-act="save"]');
         } else if (act === 'save' || act === 'defaults') {
@@ -252,8 +321,7 @@ export function mountPlanCard(root, war) {
                     const saved = await saveWarPlan(war.id, { strategy, optedOut, assignments, rules });
                     reset(effectivePlan(saved, store.warPlans.defaults));
                     dirty = false;
-                    adding = null;
-                    setStatus('Plan saved for the whole clan.', 'up');
+                            setStatus('Plan saved for the whole clan.', 'up');
                 } else {
                     await saveWarPlan('defaults', { rules: draft.rules });
                     setStatus('Default rules saved: wars that haven\'t ended and have no saved plan use them.', 'up');
@@ -279,8 +347,7 @@ export function mountPlanCard(root, war) {
                 await reloadWarPlan(war.id);
                 reset(effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults));
                 dirty = false;
-                adding = null;
-                setStatus('Loaded the latest plan. Your unsaved changes were discarded.');
+                    setStatus('Loaded the latest plan. Your unsaved changes were discarded.');
                 draw('[data-plan-act="save"]');
             } catch (err) {
                 setStatus(`${err.message}. Use the reload button at the top.`, 'down');
