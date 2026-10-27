@@ -127,19 +127,6 @@ export function moveSelected(war, owners, selected, optedOut, by) {
     return { owners: next, missed };
 }
 
-/**
- * The selected members take the free bases in map order, one each (top
- * selected member gets the highest free base): closes the gaps left by
- * opted-out members in one go.
- */
-export function fillGaps(war, owners, selected, optedOut) {
-    const { picked, next } = freeSelected(war, owners, selected, optedOut);
-    const free = byPos(war.opponent.members).filter(e => !next.get(e.tag));
-    const missed = [];
-    picked.forEach((m, i) => { if (free[i]) next.set(free[i].tag, m.tag); else missed.push(m.tag); });
-    return { owners: next, missed };
-}
-
 /** The selected members go back to their mirror base (if nobody else has it). */
 export function mirrorSelected(war, owners, selected, optedOut) {
     const { picked, next } = freeSelected(war, owners, selected, optedOut);

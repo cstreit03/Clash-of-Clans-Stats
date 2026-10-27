@@ -6,7 +6,7 @@
  */
 import { store, saveWarPlan, loadWarPlans, reloadWarPlan } from '../store.js';
 import { esc, warPhase, timeAgo, fmtDate } from '../util.js';
-import { effectivePlan, baseOwners, mirrorOwners, moveSelected, fillGaps, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, byPos, MAX_TARGETS } from '../warPlan.js';
+import { effectivePlan, baseOwners, mirrorOwners, moveSelected, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, byPos, MAX_TARGETS } from '../warPlan.js';
 
 export function planCardHtml(war) {
     return `<section class="card" aria-labelledby="plan-h" data-plan-card>
@@ -85,7 +85,6 @@ export function mountPlanCard(root, war) {
     };
     const reset = (plan) => { draft = plan; owners = baseOwners(war, draft); };
 
-    const baseText = (e) => `#${e.mapPosition} ${esc(e.name)} <span class="muted">· TH${e.townhallLevel}</span>`;
 
     /** A chosen target in a member's Targets field; editors get an × to remove it. */
     const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel}">
@@ -117,10 +116,7 @@ export function mountPlanCard(root, war) {
                     <option value="down" ${moveDir === 'down' ? 'selected' : ''}>Move down</option></select></label>
                 <label class="plan-bulk-by"><span>by</span><input class="input input-num" type="number" min="1" max="${war.teamSize - 1}" step="1" data-move="by" value="${moveBy}" ${dis} aria-label="Number of bases"></label>
                 <button type="button" class="btn btn-sm" data-plan-act="move" ${dis}>Apply</button>
-                <span class="plan-bulk-sep" aria-hidden="true"></span>
-                <button type="button" class="btn btn-sm" data-plan-act="fill" ${dis} title="The selected members take the free bases in order, top to bottom">Fill gaps</button>
                 <button type="button" class="btn btn-sm" data-plan-act="mirrorSel" ${dis}>Reset to mirror</button>
-                <button type="button" class="btn btn-sm" data-plan-act="clearSel" ${dis}>Clear selection</button>
             </div>
         </div>`;
     };
@@ -160,7 +156,14 @@ export function mountPlanCard(root, war) {
                 })() : ''}<th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th><th scope="col" class="center">Opted out</th><th scope="col">Targets</th></tr></thead>
                 <tbody>${rows}</tbody>
             </table></div>
-            ${free.length ? `<p class="note"><span class="badge warn">${free.length} without an attacker</span> ${free.map(e => baseText(e)).join(', ')}</p>` : ''}`;
+            ${free.length ? `<div class="plan-free">
+                <p class="plan-free-title"><span class="badge warn">${free.length}</span> Enemy bases without an attacker</p>
+                <div class="table-wrap"><table class="table">
+                    <caption class="sr-only">Enemy bases without an attacker</caption>
+                    <thead><tr><th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th></tr></thead>
+                    <tbody>${free.map(e => `<tr><td class="num">${e.mapPosition}</td><td class="name">${esc(e.name)}</td><td class="num">${e.townhallLevel}</td></tr>`).join('')}</tbody>
+                </table></div>
+            </div>` : ''}`;
     };
 
     /*
@@ -249,12 +252,11 @@ export function mountPlanCard(root, war) {
                 <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
                     ${editing ? `
-                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down, or use “Fill gaps” to have them take the free bases in order. Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each).</p>
+                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each).</p>
                         ${bulkBar()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
                             <button type="button" class="btn btn-primary" data-plan-act="save">Save plan</button>
-                            <button type="button" class="btn" data-plan-act="mirror">Reset to mirror</button>
                             ${dirty ? '<button type="button" class="btn" data-plan-act="undo">Undo changes</button>' : ''}
                         </div>` : ''}
                 </div>
@@ -340,10 +342,6 @@ export function mountPlanCard(root, war) {
             const [a, b] = ['from', 'to'].map(k => Number(card.querySelector(`[data-range="${k}"]`).value)).sort((x, y) => x - y);
             for (const m of active()) if (m.mapPosition >= a && m.mapPosition <= b) selected.add(m.tag);
             draw('[data-plan-act="range"]');
-        } else if (act === 'clearSel') {
-            selected.clear();
-            lastPicked = null;
-            draw('[data-sel-all]');
         } else if (act === 'move') {
             const by = Number(card.querySelector('[data-move="by"]').value);
             if (!Number.isInteger(by) || by < 1 || by >= war.teamSize) { setStatus(`Move by a whole number from 1 to ${war.teamSize - 1}.`, 'down'); return; }
@@ -351,13 +349,8 @@ export function mountPlanCard(root, war) {
             moveDir = card.querySelector('[data-move="dir"]').value === 'down' ? 'down' : 'up';
             bulk(() => moveSelected(war, owners, selected, draft.optedOut, moveDir === 'up' ? by : -by),
                 `Moved ${selected.size} ${selected.size === 1 ? 'member' : 'members'} ${moveDir} ${by}`);
-        } else if (act === 'fill') {
-            bulk(() => fillGaps(war, owners, selected, draft.optedOut), 'Filled the free bases in order');
         } else if (act === 'mirrorSel') {
             bulk(() => mirrorSelected(war, owners, selected, draft.optedOut), 'Selected members are back on their mirror base');
-        } else if (act === 'mirror') {
-            owners = mirrorOwners(war, draft.optedOut);
-            commit('[data-plan-act="mirror"]');
         } else if (act === 'undo') {
             reset(effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults));
             dirty = false;

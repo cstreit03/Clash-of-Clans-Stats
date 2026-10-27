@@ -585,14 +585,15 @@ details.disclosure > div { padding-bottom: 14px; }
 .plan-bulk .select { height: 32px; font-size: 13px; }
 .plan-bulk .input-num { height: 32px; width: 64px; }
 .plan-bulk-by { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
-.plan-bulk-sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
-.plan-table tr.plan-sel td { background: var(--accent-bg); }
+/* Selected rows stay highlighted even while hovered (a tap counts as hover on phones). */
+.plan-table tbody tr.plan-sel td, .plan-table tbody tr.plan-sel:hover td { background: var(--accent-bg); }
+.plan-free { margin-top: 4px; }
+.plan-free-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
 @media (max-width: 640px) {
     .plan-bulk-range { width: 100%; }
     .plan-bulk-range label { flex: 1 1 0; min-width: 0; }
     .plan-bulk-range .select { width: 100%; }
     .plan-bulk-range .btn { margin-left: auto; }
-    .plan-bulk-sep { display: none; }
     .plan-bulk-row .btn-sm { flex: 1 1 calc(50% - 4px); }
     .plan-bulk-range .btn-sm { flex: 0 0 auto; }
 }
