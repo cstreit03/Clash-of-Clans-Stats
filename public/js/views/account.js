@@ -5,7 +5,9 @@
  *
  * Creating an account and resetting a password both start by proving you own
  * the player: tag + the in-game API token, checked by the Worker with Clash of
- * Clans. That returns a short-lived ticket used for the second step.
+ * Clans (via the RoyaleAPI proxy). That returns a short-lived ticket used for the
+ * second step. A ticket is used up by any answer about the email, so "email
+ * already used" sends the user back to step 1.
  */
 import { store, apiPost } from '../store.js';
 import { esc, roleNames, icons } from '../util.js';
@@ -30,6 +32,12 @@ export async function signOut() {
 }
 
 const roleLabel = (role) => role ? roleNames[role] || role : 'Not in the clan';
+
+/** Profile badge; `roleUnconfirmed` means Clash of Clans couldn't be reached to check it. */
+function roleBadge(s) {
+    if (s.roleUnconfirmed) return `<span class="badge warn">${s.role ? `${esc(roleLabel(s.role))} (can't confirm right now)` : 'Can\'t check right now'}</span>`;
+    return s.role ? `<span class="badge gold">${esc(roleLabel(s.role))}</span>` : '<span class="badge warn">Not in the clan</span>';
+}
 
 export function render(root, { mode }) {
     if (mode !== 'create' && mode !== 'forgot') mode = '';
@@ -106,7 +114,7 @@ function renderProfile(root) {
             <h2 class="card-title" id="acct-h">${esc(s.name)}</h2>
             <dl class="auth-facts">
                 <div><dt>Player tag</dt><dd>${esc(s.tag)}</dd></div>
-                <div><dt>Clan role</dt><dd>${s.role ? `<span class="badge gold">${esc(roleLabel(s.role))}</span>` : '<span class="badge warn">Not in the clan</span>'}</dd></div>
+                <div><dt>Clan role</dt><dd>${roleBadge(s)}</dd></div>
             </dl>
             <p class="note">Your role comes from the game. It's checked again whenever you do something that needs it, so a promotion or demotion applies within a few minutes.</p>
             <div class="auth-actions"><button type="button" class="btn" id="signOutBtn">Sign out</button></div>
@@ -153,7 +161,7 @@ const HOWTO = `
             <li>Tap <b>More Settings</b> and scroll down to <b>API Token</b>.</li>
             <li>Tap <b>Show</b>, then <b>Copy</b>, and paste it here.</li>
         </ol>
-        <p class="note">The token changes every time it's used, so copy a fresh one if it doesn't work. It can't be used to log in to your game account. We only pass it to Clash of Clans to check that the player is yours, and never store it.</p>
+        <p class="note">The token changes every time it's used, so copy a fresh one if it doesn't work. It can't be used to log in to your game account. We only send it to Clash of Clans (through the RoyaleAPI proxy this site uses for all game data) to check that the player is yours, and never store it.</p>
     </details>`;
 
 function renderVerify(root, mode) {
@@ -229,7 +237,8 @@ function renderStep2(root) {
             ? await apiPost('api/auth/register', { ticket: f.ticket, email, password })
             : await apiPost('api/auth/reset', { ticket: f.ticket, password });
         if (!r.ok) {
-            if (r.data.code === 'ticket') {
+            // The ticket is used up (expired, or the email was taken): prove the player again.
+            if (r.data.code === 'ticket' || r.data.code === 'reverify') {
                 flow = null;
                 renderVerify(root, f.mode);
                 showError(root.querySelector('form'), r.data.error);
