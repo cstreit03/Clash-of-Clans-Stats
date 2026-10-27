@@ -539,6 +539,16 @@ details.disclosure > div { padding-bottom: 14px; }
     .card, .kpi { box-shadow: none; break-inside: avoid; }
 }
 
+/* ---------- War plan ---------- */
+.check { display: inline-flex; align-items: center; gap: 8px; height: 38px; font-size: 14px; color: var(--text-2); cursor: pointer; }
+.check-input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent-solid); cursor: pointer; }
+.plan-table td { vertical-align: middle; }
+.plan-table .select { height: 34px; max-width: 220px; }
+.plan-status:empty { display: none; }
+.plan-status { margin-top: 10px; }
+.table td.wrap { white-space: normal; }
+.table td.wrap .why { width: 380px; line-height: 1.45; }
+
 /* ---------- Utilities ---------- */
 .min-w-0 { min-width: 0; }
 .muted { color: var(--muted); }

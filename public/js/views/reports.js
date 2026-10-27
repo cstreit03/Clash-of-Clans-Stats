@@ -3,13 +3,14 @@
  * Excel/PDF export. Routes: #/reports and #/reports/<id>.
  */
 import { store, members, fetchMembersOn, fetchDonations } from '../store.js';
-import { esc, num, thImg, icons, roleNames, leagueName, fmtDate, fmtDay, fmtMonth, fmtSeason, parseCoc, cocDay, warPhase, prefs } from '../util.js';
+import { esc, num, thImg, icons, roleNames, leagueName, fmtDate, fmtDay, fmtMonth, fmtSeason, parseCoc, cocDay, warPhase, prefs, timeAgo, starsHtml } from '../util.js';
 import { seg, chips, bindToggle, select, bindSelect, kpi, mountTable, tableData, exportButtons, noDataMessage } from '../ui.js';
 import { inRange, rangeOptions, rangeStartDay, addDays, daysBetween, memberWarStats, clanWarTotals, warHistory, record, recordByMonth, weekStart, donationGain } from '../stats.js';
 import { chart, lineConfig, cssVar } from '../charts.js';
 import { exportExcel, exportPdf, bindExports } from '../export.js';
 import { playerRows } from './raids.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
+import { planApplies, effectivePlan, classifyWar, planSummary, VERDICTS } from '../warPlan.js';
 
 const pctCell = (v, digits = 0) => v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
 const fix = (v, d = 2) => v == null ? '—' : v.toFixed(d);
@@ -151,6 +152,139 @@ const REPORTS = [
                     { name: 'By month', header: ['Month', 'Wins', 'Losses', 'Draws'], body: [...recordByMonth(entries())].map(([m, r]) => [m, r.win, r.loss, r.draw]) }
                 ]),
                 pdf: () => exportPdf('Clan war statistics', s.kind === 'all' ? 'All wars' : s.kind, [tableData(columns, table.getSorted())], { charts: [body.querySelector('#wsMonths')] })
+            };
+        }
+    },
+    {
+        id: 'war-plan', icon: icons.plan, title: 'War plan violations',
+        desc: 'Every regular-war attack checked against the war plan: on target, allowed (open base or clean-up) or a violation, plus missed attacks.',
+        render(body, s) {
+            const wars = store.wars.filter(w => planApplies(w) && warPhase(w) !== 'preparation');
+            if (!wars.length) { body.innerHTML = '<div class="card empty"><strong>No regular wars to check yet</strong>The report fills in once battle day starts.</div>'; return null; }
+            // #/reports/war-plan/<war id> opens on that war (linked from the war page).
+            if (s.arg) { s.scope = 'one'; s.war = s.arg; s.arg = null; }
+            s.scope ??= 'one'; s.filter ??= 'all';
+            if (!wars.some(w => w.id === s.war)) s.war = wars[0].id;
+            const warLabel = (w) => `${fmtDate(parseCoc(w.startTime))} vs ${w.opponent.name}`;
+            const single = s.scope === 'one';
+            const list = single ? wars.filter(w => w.id === s.war) : s.scope === 'all' ? wars : wars.slice(0, +s.scope);
+            const results = list.map(war => {
+                const plan = effectivePlan(store.warPlans.plans[war.id], store.warPlans.defaults);
+                return { war, plan, ...classifyWar(war, plan) };
+            });
+
+            // One row per attack (newest war first, then attack order, missed attacks last).
+            const rows = results.flatMap(r => r.rows).map((r, i) => ({ ...r, seq: i }));
+            const byTag = new Map();
+            for (const r of results) for (const m of r.members) {
+                const x = byTag.get(m.tag) || { ...m, wars: 0, optedOutWars: 0, attacks: 0, onTarget: 0, allowed: 0, violations: 0, unclear: 0, missed: 0, optedOutAttacks: 0 };
+                x.wars++;
+                if (m.optedOut) x.optedOutWars++;
+                for (const k of ['attacks', 'onTarget', 'allowed', 'violations', 'unclear', 'missed', 'optedOutAttacks']) x[k] += m[k];
+                byTag.set(m.tag, x);
+            }
+            const summary = [...byTag.values()];
+            const nameOf = (war, tag) => war.clan.members.find(m => m.tag === tag)?.name || tag;
+
+            const unsaved = results.filter(r => !r.plan.saved).length, untimed = results.filter(r => !r.hasTimeline).length;
+            const one = results[0];
+            const planCard = single
+                ? `<div class="card-head"><div><h2 class="card-title">Plan for this war</h2><p class="card-sub">${esc(planSummary(one.war, one.plan))}</p></div>
+                        <a class="btn no-print" href="#/wars/${encodeURIComponent(s.war)}">${one.plan.saved ? 'View plan' : 'Set up plan'}</a></div>
+                    <div class="stack" style="gap:6px">
+                    ${one.plan.saved
+                        ? `<p class="note">Saved plan${one.plan.updatedAt ? `, updated ${timeAgo(one.plan.updatedAt)}` : ''}.${one.plan.optedOut.length ? ` Opted out: ${esc(one.plan.optedOut.map(t => nameOf(one.war, t)).join(', '))}.` : ''}</p>`
+                        : '<p class="note"><b>No plan saved for this war</b>, so the default mirror plan is used with nobody opted out.</p>'}
+                    ${untimed ? '<p class="note">This war has no hourly timing, so off-target attacks that depend on the time left show as “Can’t tell”.</p>' : ''}</div>`
+                : `<h2 class="card-title">Plans for these wars</h2>
+                    <p class="note" style="margin-top:6px">${results.length} regular war${results.length === 1 ? '' : 's'}, ${fmtDate(parseCoc(list[list.length - 1].startTime))} to ${fmtDate(parseCoc(list[0].startTime))}. ${
+                        !unsaved ? 'Every war has a saved plan.'
+                        : unsaved === results.length ? 'None has a saved plan, so all use the default mirror plan with nobody opted out.'
+                        : `${unsaved} without a saved plan use the default mirror plan with nobody opted out.`}${
+                        untimed ? ` ${untimed === results.length ? 'None has' : `${untimed} ha${untimed === 1 ? 's' : 've'} no`} hourly timing: off-target attacks that depend on the time left show as “Can’t tell” there.` : ''}</p>`;
+
+            body.innerHTML = `<div class="controls">
+                    ${seg('scope', 'Wars', [{ value: 'one', label: 'One war' }, { value: '5', label: 'Last 5' }, { value: '10', label: 'Last 10' }, { value: 'all', label: 'All tracked' }], s.scope)}
+                    ${single ? select('war', 'War', wars.map(w => ({ value: w.id, label: warLabel(w) })), s.war) : ''}
+                </div>
+                <section class="card">${planCard}</section>
+                <div class="kpis five" id="wpKpis"></div>
+                <section class="card"><div class="card-head"><div><h2 class="card-title">By member</h2><p class="card-sub">${single ? 'Assigned targets and how each attack went' : 'Totals across the selected wars'}</p></div></div><div id="wpMembersTable"></div></section>
+                <section class="card"><div class="card-head"><div><h2 class="card-title">Every attack</h2><p class="card-sub">With the reason for each verdict</p></div>
+                    ${chips('wpFilter', 'Show attacks', [{ value: 'all', label: 'All' }, { value: 'issues', label: 'Only issues' }], s.filter)}</div><div id="wpAttacksTable"></div></section>`;
+
+            const count = (...v) => rows.filter(r => v.includes(r.verdict)).length;
+            const made = rows.filter(r => r.attack).length;
+            body.querySelector('#wpKpis').innerHTML = [
+                kpi('On target', count('onTarget'), `of ${made} attack${made === 1 ? '' : 's'}`),
+                kpi('Allowed', count('open', 'cleanup'), `${count('open')} open base · ${count('cleanup')} clean-up`),
+                kpi('Violations', count('violation'), count('optedOut') ? `plus ${count('optedOut')} by opted-out members` : 'attacks against the plan', count('violation') || count('optedOut') ? 'down' : ''),
+                kpi('Can’t tell', count('unclear'), untimed ? 'timing unknown or possibly early' : 'possibly early'),
+                kpi('Missed attacks', count('missed'), 'by members not opted out', count('missed') ? 'down' : '')
+            ].join('');
+
+            const flag = (n) => n ? `<b class="down">${n}</b>` : '0';
+            const memberCols = [
+                { key: 'name', label: 'Player', sticky: true, value: r => r.name, render: r => playerCell(r) },
+                ...(single ? [
+                    { key: 'pos', label: 'Pos', num: true, value: r => r.pos },
+                    { key: 'targets', label: 'Targets', value: r => r.optedOut ? 'Opted out' : r.targets.map(p => `#${p}`).join(', '),
+                        render: r => r.optedOut ? '<span class="badge warn">Opted out</span>' : (r.targets.map(p => `#${p}`).join(', ') || '<span class="down">None</span>') }
+                ] : [
+                    { key: 'wars', label: 'Wars', num: true, value: r => r.wars },
+                    { key: 'optedOutWars', label: 'Opted out', num: true, value: r => r.optedOutWars }
+                ]),
+                { key: 'attacks', label: 'Attacks', num: true, value: r => r.attacks },
+                { key: 'onTarget', label: 'On target', num: true, value: r => r.onTarget },
+                { key: 'allowed', label: 'Allowed', num: true, title: 'Open bases and clean-ups', value: r => r.allowed },
+                { key: 'violations', label: 'Violations', num: true, value: r => r.violations, render: r => flag(r.violations) },
+                { key: 'unclear', label: 'Can’t tell', num: true, value: r => r.unclear },
+                { key: 'missed', label: 'Missed', num: true, value: r => r.missed, render: r => flag(r.missed) },
+                { key: 'optedOutAttacks', label: 'Attacked while opted out', num: true, value: r => r.optedOutAttacks, render: r => flag(r.optedOutAttacks) }
+            ];
+            const who = (m) => m ? `#${m.mapPosition} ${m.name}` : '';
+            const attackCols = [
+                ...(single ? [] : [{ key: 'war', label: 'War', value: r => r.war.startTime,
+                    render: r => `<a class="player-link" href="#/wars/${encodeURIComponent(r.war.id)}">${esc(`${fmtDay(parseCoc(r.war.startTime))} vs ${r.war.opponent.name}`)}</a>`, exportValue: r => warLabel(r.war) }]),
+                { key: 'seq', label: 'Order', num: true, title: 'Attack order in the war', value: r => r.seq, render: r => r.attack ? r.attack.order : '—', exportValue: r => r.attack?.order ?? '' },
+                { key: 'attacker', label: 'Attacker', sticky: true, value: r => r.attacker.name, render: r => playerCell({ tag: r.attacker.tag, name: who(r.attacker), th: r.attacker.townhallLevel }), exportValue: r => who(r.attacker) },
+                { key: 'nth', label: 'Attack', num: true, value: r => r.nth, render: r => r.nth === 1 ? '1st' : r.nth === 2 ? '2nd' : r.nth },
+                { key: 'target', label: 'Target', value: r => r.base ? r.base.mapPosition : null, render: r => r.base ? esc(`#${r.base.mapPosition} ${r.base.name}`) : '—', exportValue: r => r.base ? `#${r.base.mapPosition} ${r.base.name}` : '' },
+                { key: 'owner', label: 'Assigned to', value: r => r.owner?.mapPosition ?? null, render: r => r.base ? (r.owner ? esc(who(r.owner)) : '<span class="muted">Nobody</span>') : '—', exportValue: r => r.base ? (who(r.owner) || 'Nobody') : '' },
+                { key: 'stars', label: 'Result', num: true, value: r => r.attack ? r.attack.stars * 1000 + r.attack.destructionPercentage : null,
+                    render: r => r.attack ? `${starsHtml(r.attack.stars)} ${r.attack.destructionPercentage}%` : '—', exportValue: r => r.attack ? `${r.attack.stars} stars, ${r.attack.destructionPercentage}%` : '' },
+                { key: 'verdict', label: 'Verdict', value: r => VERDICTS[r.verdict].label, render: r => `<span class="badge ${VERDICTS[r.verdict].tone}">${VERDICTS[r.verdict].label}</span>` },
+                { key: 'reason', label: 'Why', sortable: false, className: 'wrap', value: r => r.reason, render: r => `<div class="why">${esc(r.reason)}</div>` }
+            ];
+            const issues = new Set(['violation', 'unclear', 'optedOut', 'missed']);
+            const shown = () => s.filter === 'issues' ? rows.filter(r => issues.has(r.verdict)) : rows;
+            const members = mountTable(body.querySelector('#wpMembersTable'), { columns: memberCols, rows: summary, sort: single ? { key: 'pos', dir: 'asc' } : { key: 'violations', dir: 'desc' }, caption: 'War plan results by member', limit: 15, noun: 'members' });
+            const attacks = mountTable(body.querySelector('#wpAttacksTable'), { columns: attackCols, rows: shown(), sort: { key: 'seq', dir: 'asc' }, caption: 'Every attack with its verdict', limit: 15, noun: 'attacks' });
+
+            const go = () => {
+                history.replaceState(null, '', s.scope === 'one' ? `#/reports/war-plan/${encodeURIComponent(s.war)}` : '#/reports/war-plan');
+                s.rerender();
+            };
+            bindToggle(body, 'scope', v => { s.scope = v; go(); });
+            bindSelect(body, 'war', v => { s.war = v; go(); });
+            bindToggle(body, 'wpFilter', v => { s.filter = v; attacks.setRows(shown()); });
+
+            const title = 'War plan violations';
+            const sub = () => single
+                ? `${warLabel(one.war)} · ${planSummary(one.war, one.plan)}${one.plan.saved ? '' : ' (no saved plan: default mirror)'}`
+                : `${results.length} regular wars${unsaved ? ` · ${unsaved} without a saved plan (default mirror)` : ''}`;
+            const planRows = () => results.map(r => [cocDay(r.war.startTime), r.war.opponent.name, r.plan.saved ? 'Saved' : 'Default (mirror, nobody opted out)',
+                planSummary(r.war, r.plan), r.plan.optedOut.map(t => nameOf(r.war, t)).join(', '), r.hasTimeline ? 'Yes' : 'No']);
+            return {
+                xlsx: () => exportExcel(title, [
+                    { name: 'By member', ...tableData(memberCols, members.getSorted()) },
+                    { name: 'Attacks', ...tableData(attackCols, rows), cols: [...(single ? [] : [28]), 8, 24, 8, 24, 24, 16, 20, 90] },
+                    { name: 'Plans', header: ['War start', 'Opponent', 'Plan', 'Summary', 'Opted out', 'Hourly timing'], body: planRows(), cols: [12, 24, 32, 90, 30, 14] }
+                ]),
+                pdf: () => exportPdf(title, sub(), [
+                    { title: 'By member', ...tableData(memberCols, members.getSorted()) },
+                    { title: 'Every attack', ...tableData(attackCols, rows) }
+                ])
             };
         }
     },
@@ -493,7 +627,7 @@ const REPORTS = [
 
 const reportState = {};
 
-export function render(root, { id }) {
+export function render(root, { id, arg }) {
     if (!store.clan) { root.innerHTML = `<h1 class="sr-only">Reports</h1>${noDataMessage()}`; return; }
     const report = REPORTS.find(r => r.id === id);
 
@@ -509,6 +643,7 @@ export function render(root, { id }) {
         <div class="stack" id="reportBody"></div>`;
     const s = (reportState[report.id] ??= {});
     s.rerender = () => render(root, { id });
+    if (arg) s.arg = arg;
     const exporters = report.render(root.querySelector('#reportBody'), s);
     if (exporters) bindExports(root, exporters);
     else root.querySelector('[data-export]')?.parentElement.remove();

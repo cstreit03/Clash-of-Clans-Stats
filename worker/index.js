@@ -8,6 +8,8 @@ import { collect } from './collect.js';
 import { ensureSchema } from './schema.js';
 import { getMeta, setMeta } from './store.js';
 import * as api from './api.js';
+import * as plans from './plans.js';
+import { requireRole } from './auth.js';
 
 const json = (body, status = 200, maxAge = 60) => new Response(JSON.stringify(body), {
     status,
@@ -18,6 +20,7 @@ async function handleApi(req, env, url) {
     const db = env.DB;
     const path = url.pathname.replace(/^\/api\/?/, '');
 
+    if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405, 0);
 
     switch (path) {
@@ -35,6 +38,25 @@ async function handleApi(req, env, url) {
         return json(await api.getPlayer(db, decodeURIComponent(path.slice('players/'.length))));
     }
     return json({ error: 'not found' }, 404, 0);
+}
+
+/**
+ * War plans are the only writable data: GET /api/war-plans[/:id] for everyone,
+ * PUT /api/war-plans/:id (or /defaults) for signed-in Leaders and Co-Leaders.
+ */
+async function handlePlans(req, env, path) {
+    const db = env.DB;
+    const id = path === 'war-plans' ? null : decodeURIComponent(path.slice('war-plans/'.length));
+    if (req.method === 'GET') return json(id ? await plans.getWarPlan(db, id) : await plans.getWarPlans(db), 200, 0);
+    if (req.method !== 'PUT' || !id) return json({ error: 'method not allowed' }, 405, 0);
+    try {
+        await requireRole(req, env, ['leader', 'coLeader']);
+        return json(id === 'defaults' ? await plans.putDefaults(db, req) : await plans.putWarPlan(db, id, req), 200, 0);
+    } catch (e) {
+        // HttpError from validation, or a 401/403 from requireRole (not signed in / not allowed).
+        if (e instanceof plans.HttpError || e.status === 401 || e.status === 403) return json({ error: e.message }, e.status, 0);
+        throw e;
+    }
 }
 
 /**

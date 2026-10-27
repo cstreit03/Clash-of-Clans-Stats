@@ -6,6 +6,8 @@ import { esc, thImg, starsHtml, icons, warPhase, num, parseCoc, fmtDate, debounc
 import { seg, chips, bindToggle, select, bindSelect, kpi, exportButtons, mountPagedList } from '../ui.js';
 import { warHero, fillPredictions, startCountdowns } from './warParts.js';
 import { exportExcel, exportPdf, bindExports } from '../export.js';
+import { planApplies } from '../warPlan.js';
+import { planCardHtml, mountPlanCard } from './warPlanCard.js';
 
 const state = { side: 'us', filter: 'all', sort: 'pos', q: '' };
 
@@ -87,6 +89,7 @@ export function render(root, { id }) {
                 ${kpi(phase === 'ended' ? 'Missed attacks' : 'Attacks left', left(war.clan.members), `opponent ${left(war.opponent.members)}`, phase === 'ended' && left(war.clan.members) ? 'down' : '')}
                 ${kpi('Bases to clean up', cleanup, `${untouched} not attacked yet`)}
             </div>` : ''}
+            ${planApplies(war) ? planCardHtml(war) : ''}
             <section class="card" aria-labelledby="roster-h">
                 <div class="card-head"><h2 class="card-title" id="roster-h">Line-up</h2></div>
                 <div class="controls" style="margin-bottom:12px">
@@ -133,6 +136,7 @@ export function render(root, { id }) {
     bindSelect(root, 'sort', v => { state.sort = v; draw(); });
     root.querySelector('#rosterSearch').addEventListener('input', debounce(e => { state.q = e.target.value; draw(); }, 120));
     draw();
+    mountPlanCard(root, war);
 
     // Export: one row per attack for both sides.
     const rowsFor = (attackers, defenders, side) => attackers.flatMap(m => (m.attacks || []).map(a => {
