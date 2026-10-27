@@ -116,10 +116,7 @@ async function handleApi(req, env, url, ctx, meta) {
     const db = env.DB;
     const path = url.pathname.replace(/^\/api\/?/, '');
 
-    // Accounts: the only routes that accept POST (each checks CSRF itself), plus the Discord sign-in
-    // GET navigations (start / callback, protected by state + PKCE); never cached.
-    if (path.startsWith('auth/')) return handleAuth(req, env, path.slice('auth/'.length));
-
+    // (Accounts, /api/auth/*, are routed in fetch() before this.)
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
@@ -178,6 +175,9 @@ async function bootstrap(env, ctx, meta) {
 export default {
     async fetch(req, env, ctx) {
         const url = new URL(req.url);
+        // Accounts (each route applies the schema itself when it needs D1; starting a Discord sign-in
+        // never does), so a flood of sign-in starts costs no D1 reads or writes at all.
+        if (url.pathname.startsWith('/api/auth/')) return withSecurityHeaders(await handleAuth(req, env, url.pathname.slice('/api/auth/'.length)));
         if (url.pathname.startsWith('/api/')) {
             try {
                 await ensureSchema(env.DB);
