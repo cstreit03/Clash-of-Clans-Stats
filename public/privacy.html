@@ -35,19 +35,27 @@
         <p>Signing in is optional; everything except war plans can be seen without an account. If you sign in, we store:</p>
         <ul>
             <li><b>From Discord:</b> your Discord user ID and username. We only ask Discord for the <code>identify</code> permission, so we never see your email address, servers or messages. Discord's access token is used once to look up your ID and is then discarded.</li>
-            <li><b>Your linked player:</b> the player tag and in-game name you link, and your current clan role, which we re-check with Clash of Clans (remembered for up to 5 minutes).</li>
+            <li><b>A linking ticket</b>, the first time you sign in: your Discord user ID and username, kept while you link your player. It stops working after 10 minutes (or after 5 failed tries) and is deleted within about an hour after that, even if you never finish linking.</li>
+            <li><b>Your linked player:</b> the player tag and in-game name you link, connected to your Discord user ID and username.</li>
+            <li><b>Your current clan role:</b> we check it with Clash of Clans and remember the answer (player tag, in-game name, role and when it was checked) for 5 minutes. We only keep this for linked players and the player being linked, and delete each answer within about an hour.</li>
             <li><b>Sign-in sessions:</b> a record of each device you're signed in on (when it was created, last used and when it expires). The cookie value itself is stored only in a scrambled (hashed) form. Sessions end after 30 days without use, and after 90 days at most.</li>
-            <li><b>War plans you save:</b> your player tag and name are shown as the last person who saved a plan.</li>
+            <li><b>War plans you save:</b> your player tag and in-game name are shown as the last person who saved a plan.</li>
         </ul>
         <p><b>Your in-game API token</b> (from Settings in Clash of Clans) is used once to prove that a player is yours. It is sent to Clash of Clans to check it and is never stored or logged.</p>
+        <p>A Discord sign-in in progress isn't stored on our side at all: it is kept in an encrypted cookie in your browser (below).</p>
+        <p>Records that expire are removed by a cleanup that runs every hour, so they can stay in the database for up to about an hour after they stop working.</p>
 
         <h2>Security records</h2>
-        <p>To stop abuse, the site counts sign-in and verification attempts. These counters are keyed by a hashed form of your IP address range or of the player tag being tried, and are deleted within a few hours. Short-lived sign-in records (a random check value during Discord sign-in, and a one-time linking ticket) expire after 10 minutes.</p>
+        <p>To stop abuse, the site counts sign-ins and player checks. These counters are keyed by a keyed hash (HMAC) of your IP address range, of your Discord account, or of your linking ticket, made with a secret key only the site has, so they can't be turned back into an IP address. Each counter covers 15 minutes and is deleted within about an hour after that.</p>
 
         <h2>Cookies and browser storage</h2>
+        <p>All of these are strictly necessary, can't be read by the site's scripts, and are only set when you sign in:</p>
         <ul>
-            <li><code>__Host-session</code>: keeps you signed in. Strictly necessary; only set if you sign in.</li>
-            <li>A short-lived cookie during Discord sign-in, to check that the sign-in you return from is the one you started. Deleted within 10 minutes.</li>
+            <li><code>__Host-session</code>: keeps you signed in. It lasts up to 90 days, and stops working after 30 days without use, or when you sign out.</li>
+            <li><code>__Host-oauth</code>: only while you sign in with Discord, to check that the sign-in you return from is the one you started. Its contents are encrypted (sealed) so only the site can read them. It lasts about 10 minutes.</li>
+            <li><code>__Host-link</code>: only while you link your player after your first Discord sign-in. It lasts about 10 minutes.</li>
+        </ul>
+        <ul>
             <li>Your browser's local storage keeps your light/dark theme choice and settings you change on reports (such as scoring weights and thresholds). These never leave your device.</li>
         </ul>
         <p>There are no advertising, analytics or third-party tracking cookies.</p>
@@ -64,7 +72,7 @@
         <h2>Your choices</h2>
         <ul>
             <li><b>Sign out</b> or <b>sign out everywhere</b> from the account page at any time.</li>
-            <li><b>Unlink Discord</b> from the account page: this deletes the link between your Discord account and your player, and all your sign-in sessions.</li>
+            <li><b>Unlink Discord</b> from the account page: this deletes the link between your Discord account and your player, your remembered clan role, and all your sign-in sessions. War plans you saved still show your in-game name and player tag as the last person who saved them.</li>
             <li>To ask what we hold about you, or to have it removed, contact us (below). Game data that Supercell publishes about your player can still be seen in the game and through its API.</li>
         </ul>
 

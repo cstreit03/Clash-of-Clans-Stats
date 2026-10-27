@@ -27,16 +27,19 @@ const STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS auth_sessions ( id_hash TEXT PRIMARY KEY, link_id TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, last_seen INTEGER NOT NULL )`,
     `CREATE INDEX IF NOT EXISTS auth_sessions_link ON auth_sessions (link_id)`,
     `CREATE INDEX IF NOT EXISTS auth_sessions_expires ON auth_sessions (expires)`,
-    // Pending Discord sign-ins (10 min): SHA-256 of the OAuth state, the PKCE verifier, where to return, hashed IP bucket.
-    `CREATE TABLE IF NOT EXISTS oauth_states ( id_hash TEXT PRIMARY KEY, verifier TEXT NOT NULL, return_to TEXT NOT NULL, ip_key TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
+    // Pending Discord sign-ins live only in the sealed __Host-oauth cookie (auth.js); the table an earlier
+    // version kept them in is dropped. Like the other DROPs here this runs on each isolate's first request
+    // (a no-op once the table is gone), so the name `oauth_states` must never be used again.
+    `DROP TABLE IF EXISTS oauth_states`,
     // After Discord, before a player is linked (10 min, single use).
     `CREATE TABLE IF NOT EXISTS link_tickets ( id_hash TEXT PRIMARY KEY, discord_id TEXT NOT NULL, discord_name TEXT, return_to TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL )`,
-    // Rate-limit counters: one row per (scope, key, window, sub); keys are SHA-256 hex. WITHOUT ROWID
+    // Rate-limit counters: one row per (scope, key, window, sub); keys are HMAC-SHA256 hex. WITHOUT ROWID
     // and no secondary index, so an increment is a single row write.
     `CREATE TABLE IF NOT EXISTS auth_limits ( scope TEXT NOT NULL, key TEXT NOT NULL, win INTEGER NOT NULL, sub TEXT NOT NULL DEFAULT '', n INTEGER NOT NULL, PRIMARY KEY (scope, key, win, sub) ) WITHOUT ROWID`,
     // Replaced by auth_limits (a row per attempt cost too many D1 writes).
     `DROP TABLE IF EXISTS auth_attempts`,
-    // in_clan: 1 in the clan, 0 not in it, -1 the live lookup failed at `checked`.
+    // Current roles of linked players (and the player being linked). in_clan: 1 in the clan, 0 not in it,
+    // -1 the live lookup failed at `checked`.
     `CREATE TABLE IF NOT EXISTS role_cache ( tag TEXT PRIMARY KEY, name TEXT, role TEXT, in_clan INTEGER NOT NULL, checked INTEGER NOT NULL )`
 ];
 

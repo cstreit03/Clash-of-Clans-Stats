@@ -5,10 +5,14 @@
  *
  * Security model (see README "Accounts: security model"):
  * - Discord proves the Discord identity: OAuth2 authorization code flow with
- *   PKCE (S256), scope `identify` only. The `state` is random, stored only as a
- *   SHA-256 hash (single use, 10 minutes) next to the PKCE verifier, and bound
- *   to the browser by a short-lived HttpOnly __Host- cookie (SameSite=Lax: the
- *   callback is a top-level navigation from discord.com). The redirect URI comes
+ *   PKCE (S256), scope `identify` only. Starting a sign-in is stateless (no D1
+ *   access): the random `state`, the PKCE verifier, the return route and the
+ *   expiry (10 minutes) travel in the __Host-oauth cookie, sealed with AES-GCM
+ *   under a key derived (HKDF) from DISCORD_CLIENT_SECRET, so the browser can
+ *   neither read nor change them (SameSite=Lax: the callback is a top-level
+ *   navigation from discord.com). The callback needs the URL `state` to equal
+ *   the sealed one. Discord's codes are single use and bound to the PKCE
+ *   challenge, so a replayed callback fails at Discord. The redirect URI comes
  *   from configuration (SITE_ORIGIN or DISCORD_REDIRECT_URI), never from the
  *   request. Discord's access token is used once to read the user id and dropped.
  * - The in-game API token proves the player, once, when a Discord account is
@@ -19,23 +23,27 @@
  * - One player per Discord account and one Discord account per player. Linking
  *   a player that is linked elsewhere MOVES the link (the in-game token just
  *   proved ownership) and ends the old account's sessions.
- * - Sessions: 32 random bytes in an HttpOnly, Secure, SameSite=Strict
- *   __Host- cookie; only the SHA-256 of the token is stored. Each session
+ * - Sessions: 32 random bytes in an HttpOnly, Secure, SameSite=Lax __Host-
+ *   cookie (Lax so the Discord callback sees, and replaces or ends, the session
+ *   this browser already has); only the SHA-256 of the token is stored. Each session
  *   belongs to one link (link_id, random per link): unlinking, re-linking or a
  *   moved link ends every session of the old link. At most MAX_SESSIONS per link.
  * - A session never carries a role. Every check resolves the current role from
  *   the live player endpoint (cached for ROLE_TTL). If the lookup fails,
  *   Leader / Co-Leader access fails closed (503); only non-privileged roles
  *   may come from a recent roster snapshot.
- * - State-changing requests need Origin == request origin and X-Requested-With: fetch.
+ * - State-changing requests need Origin == request origin and X-Requested-With: fetch
+ *   (so the Lax session cookie on cross-site top-level GETs can't change anything).
  *   The two GET navigations (start, callback) change nothing an attacker can use:
- *   start only issues a state and redirects to Discord; the callback needs the
- *   state from the browser's own cookie, and Discord's code only works with the
- *   PKCE verifier that never left the server.
+ *   start writes nothing and refuses requests that browsers mark as cross-site or
+ *   as not a page navigation (Sec-Fetch-Site / Sec-Fetch-Dest), so another site
+ *   can't start sign-ins in your browser; the callback needs the state sealed in
+ *   the browser's own cookie, and Discord's code only works with the PKCE
+ *   verifier, which only the Worker can unseal.
  * - Rate limits are counters per (scope, key, 15-minute window), reserved with
- *   a single atomic UPSERT BEFORE the upstream work. Sign-in starts are limited
- *   by counting pending states (per IP bucket and site-wide) in the same
- *   statement that inserts one, so a start costs one D1 write.
+ *   a single atomic UPSERT BEFORE the work they protect. Keys are HMAC-SHA256
+ *   (key derived from a server secret) of the IP bucket or Discord account, so
+ *   the table can't be reversed to IP addresses.
  */
 import { CocApi, encodeTag } from './coc.js';
 import { ensureSchema } from './schema.js';
@@ -72,11 +80,15 @@ export const DISCORD_TIMEOUT_MS = 8000;
 const WINDOW = 15 * MINUTE;
 const LIMITS = {
     'verify-ip': 10,        // player checks per IP bucket (each one calls Clash of Clans)
-    'verify-global': 60     // player checks site-wide: protects the CoC API key
+    'verify-discord': 5,    // player checks per Discord account (one account can't use up the site-wide budget)
+    'verify-global': 60,    // player checks site-wide: protects the CoC API key
+    'signin-ip': 20,        // finished Discord sign-ins (code exchanges) per IP bucket
+    'signin-discord': 10    // finished Discord sign-ins per Discord account
 };
-/** Pending (unfinished, unexpired) Discord sign-ins: per IP bucket and site-wide. */
-const OAUTH_PENDING_IP = 10;
-const OAUTH_PENDING_GLOBAL = 40;
+/** A link ticket is deleted after this many failed player checks. */
+const MAX_LINK_FAILS = 5;
+/** Discord answers with one of these (instead of showing its consent screen) when prompt=none can't be honoured. */
+const PROMPT_ERRORS = new Set(['consent_required', 'interaction_required', 'login_required']);
 
 export const ROLES = ['leader', 'coLeader', 'admin', 'member'];
 /** Roles that are never granted from stale data. */
@@ -84,6 +96,7 @@ const PRIVILEGED = new Set(['leader', 'coLeader']);
 const TAG_RE = /^#[0289PYLQGRJCUV]{3,14}$/;
 const API_TOKEN_RE = /^[A-Za-z0-9]{4,64}$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;            // our random tokens (32 bytes, base64url)
+const SEALED_RE = /^[A-Za-z0-9_-]{40,1024}$/;       // the sealed __Host-oauth cookie
 const SNOWFLAKE_RE = /^\d{17,20}$/;
 const CODE_RE = /^[A-Za-z0-9._~-]{1,256}$/;
 /** Where to go after signing in: a hash route of this site, nothing else. */
@@ -121,6 +134,36 @@ async function sha256Hex(text) {
 /** PKCE S256: base64url(SHA-256(verifier)). */
 export async function pkceChallenge(verifier) {
     return b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(verifier))));
+}
+
+function b64urlDecode(s) {
+    const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
+    return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+
+/**
+ * Keys derived (HKDF-SHA256) from a server secret, one per fixed purpose label,
+ * so no extra secret has to be configured. Cached per isolate.
+ */
+const OAUTH_KEY_INFO = 'coc-stats/oauth-cookie/aes-gcm/v1';
+const LIMIT_KEY_INFO = 'coc-stats/rate-limit-keys/hmac/v1';
+const derivedKeys = new Map();
+function deriveKey(secret, info) {
+    const id = `${info}\n${secret}`;
+    let key = derivedKeys.get(id);
+    if (!key) {
+        if (derivedKeys.size > 8) derivedKeys.clear();
+        key = (async () => {
+            const base = await crypto.subtle.importKey('raw', enc.encode(secret), 'HKDF', false, ['deriveKey']);
+            const params = { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('coc-stats'), info: enc.encode(info) };
+            return info === OAUTH_KEY_INFO
+                ? crypto.subtle.deriveKey(params, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+                : crypto.subtle.deriveKey(params, base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+        })();
+        key.catch(() => derivedKeys.delete(id));
+        derivedKeys.set(id, key);
+    }
+    return key;
 }
 
 /** Constant-time comparison of two byte arrays (length is not secret here). */
@@ -255,8 +298,18 @@ export async function readJson(req) {
 
 // ---------- Rate limiting ----------
 
-/** Keys are hashed so the tables hold no raw IPs. */
-const limitKey = (kind, value) => sha256Hex(`${kind}:${value}`);
+/**
+ * Counter keys: HMAC-SHA256 under a key derived from a server secret
+ * (DISCORD_CLIENT_SECRET, else COC_API_TOKEN), so the table holds no raw IPs or
+ * Discord ids and can't be reversed by hashing every possible IP. Without
+ * either secret the auth endpoints refuse (503).
+ */
+async function limitKey(env, kind, value) {
+    const secret = [env?.DISCORD_CLIENT_SECRET, env?.COC_API_TOKEN].map(s => typeof s === 'string' ? s.trim() : '').find(s => s.length >= 8);
+    if (!secret) throw new HttpError(503, 'Signing in isn\'t available right now.');
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', await deriveKey(secret, LIMIT_KEY_INFO), enc.encode(`${kind}:${value}`)));
+    return Array.from(mac, b => b.toString(16).padStart(2, '0')).join('');
+}
 const windowOf = (now) => Math.floor(now / WINDOW);
 const retryAfterSec = (now) => Math.max(1, Math.ceil(((windowOf(now) + 1) * WINDOW - now) / 1000));
 
@@ -306,8 +359,12 @@ async function rosterRole(db, tag, now) {
  * `unconfirmed: true`, and its role comes from a recent roster snapshot only
  * if that role is NOT privileged: Leader / Co-Leader are never granted from
  * stale data. `fresh` skips the positive cache (but not the failure cache).
+ *
+ * Rows are only kept for linked players: a successful lookup is cached when the
+ * tag is linked or `linking` (the tag being linked right now); a failed lookup
+ * is remembered only for linked tags (linking attempts have their own limits).
  */
-export async function currentRole(env, tag, { now = Date.now(), fresh = false } = {}) {
+export async function currentRole(env, tag, { now = Date.now(), fresh = false, linking = false } = {}) {
     const db = env.DB;
     const cached = await db.prepare('SELECT name, role, in_clan, checked FROM role_cache WHERE tag = ?').bind(tag).first();
     const age = cached && cached.checked <= now ? now - cached.checked : Infinity;
@@ -321,17 +378,19 @@ export async function currentRole(env, tag, { now = Date.now(), fresh = false } 
             const player = await new CocApi(env).get(`/players/${encodeTag(tag)}`);
             const inClan = !!player && player.clan?.tag === env.CLAN_TAG && ROLES.includes(player.role);
             const result = { name: player?.name ?? null, role: inClan ? player.role : null };
-            await db.prepare('INSERT OR REPLACE INTO role_cache (tag, name, role, in_clan, checked) VALUES (?, ?, ?, ?, ?)')
-                .bind(tag, result.name, result.role, inClan ? 1 : 0, now).run();
+            await db.prepare(`INSERT OR REPLACE INTO role_cache (tag, name, role, in_clan, checked)
+                SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 1 OR EXISTS (SELECT 1 FROM discord_links WHERE tag = ?1)`)
+                .bind(tag, result.name, result.role, inClan ? 1 : 0, now, linking ? 1 : 0).run();
             return { ...result, source: 'live' };
         } catch (e) {
             failed = true;
             console.error('role check: CoC API unavailable', e.message);
-            // Remember the failure (keeping a still-valid positive entry untouched).
-            await db.prepare(`INSERT INTO role_cache (tag, name, role, in_clan, checked) VALUES (?, NULL, NULL, -1, ?)
+            // Remember the failure for a linked player (keeping a still-valid positive entry untouched).
+            await db.prepare(`INSERT INTO role_cache (tag, name, role, in_clan, checked)
+                SELECT ?1, NULL, NULL, -1, ?2 WHERE EXISTS (SELECT 1 FROM discord_links WHERE tag = ?1)
                 ON CONFLICT (tag) DO UPDATE SET in_clan = -1, role = NULL, checked = excluded.checked
-                WHERE role_cache.in_clan = -1 OR role_cache.checked <= ? OR role_cache.checked > ?`)
-                .bind(tag, now, now - ROLE_TTL, now).run().catch(err => console.error('role cache', err.message));
+                WHERE role_cache.in_clan = -1 OR role_cache.checked <= ?3 OR role_cache.checked > ?2`)
+                .bind(tag, now, now - ROLE_TTL).run().catch(err => console.error('role cache', err.message));
         }
     }
     if (failed) {
@@ -345,10 +404,11 @@ export async function currentRole(env, tag, { now = Date.now(), fresh = false } 
 
 const cookie = (name, value, maxAgeSec, sameSite = 'Strict') =>
     `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${maxAgeSec}`;
-const sessionCookie = (token) => cookie(SESSION_COOKIE, token, Math.floor(SESSION_MAX / 1000));
-export const clearSessionCookie = () => cookie(SESSION_COOKIE, '', 0);
-// Lax: the browser must send it on the top-level navigation back from discord.com.
-const oauthCookie = (state) => cookie(OAUTH_COOKIE, state, STATE_TTL / 1000, 'Lax');
+// Lax (both): the browser must send them on the top-level navigation back from discord.com.
+// Writes stay protected by the Origin + X-Requested-With checks, not by SameSite.
+const sessionCookie = (token) => cookie(SESSION_COOKIE, token, Math.floor(SESSION_MAX / 1000), 'Lax');
+export const clearSessionCookie = () => cookie(SESSION_COOKIE, '', 0, 'Lax');
+const oauthCookie = (sealed) => cookie(OAUTH_COOKIE, sealed, STATE_TTL / 1000, 'Lax');
 const clearOauthCookie = () => cookie(OAUTH_COOKIE, '', 0, 'Lax');
 const linkCookie = (token) => cookie(LINK_COOKIE, token, LINK_TTL / 1000);
 const clearLinkCookie = () => cookie(LINK_COOKIE, '', 0);
@@ -523,33 +583,43 @@ function redirect(location, cookies = []) {
 }
 
 /**
- * GET /api/auth/discord/start?return=#/route -> 302 to Discord's authorize page.
- * Stores SHA-256(state) with the PKCE verifier and the return route (10 min),
- * and puts the state in a Lax __Host- cookie. At most OAUTH_PENDING_IP pending
- * starts per IP bucket and OAUTH_PENDING_GLOBAL site-wide, checked in the same
- * INSERT (one D1 write per start; a refused start writes nothing).
+ * The pending sign-in, sealed into the __Host-oauth cookie: AES-GCM (random
+ * 96-bit IV, the cookie name as associated data) under a key derived from
+ * DISCORD_CLIENT_SECRET. Fields: s = state, v = PKCE verifier, r = return
+ * route, e = expiry (epoch ms), p = the prompt Discord was asked for.
  */
-async function discordStart(req, env, now) {
-    const cfg = discordConfig(env);
-    if (!cfg) return outcomePage(503, 'config');
-    const url = new URL(req.url);
-    const returnTo = safeReturn(url.searchParams.get('return'));
-    // The state cookie has to be on the origin Discord sends the user back to.
-    if (url.origin !== cfg.origin) return redirect(`${cfg.origin}/api/auth/discord/start?return=${encodeURIComponent(returnTo)}`);
+async function sealPending(cfg, pending) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await deriveKey(cfg.secret, OAUTH_KEY_INFO);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(OAUTH_COOKIE) }, key, enc.encode(JSON.stringify(pending))));
+    const out = new Uint8Array(iv.length + ct.length);
+    out.set(iv);
+    out.set(ct, iv.length);
+    return b64url(out);
+}
 
-    const db = env.DB;
+/** This browser's pending sign-in, if its cookie unseals, is well-formed and unexpired; else null. */
+async function openPending(cfg, req, now) {
+    const raw = parseCookies(req.headers.get('Cookie'))[OAUTH_COOKIE];
+    if (!raw || !SEALED_RE.test(raw)) return null;
+    let p;
+    try {
+        const bytes = b64urlDecode(raw);
+        if (bytes.length < 12 + 16 + 2) return null;
+        const key = await deriveKey(cfg.secret, OAUTH_KEY_INFO);
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: enc.encode(OAUTH_COOKIE) }, key, bytes.subarray(12));
+        p = JSON.parse(new TextDecoder().decode(pt));
+    } catch { return null; }
+    if (!p || typeof p !== 'object' || !TOKEN_RE.test(p.s) || !TOKEN_RE.test(p.v)) return null;
+    if (!Number.isFinite(p.e) || p.e <= now || p.e > now + STATE_TTL) return null;
+    return { state: p.s, verifier: p.v, returnTo: safeReturn(p.r), prompt: p.p === 'none' ? 'none' : '' };
+}
+
+/** A new pending sign-in: 302 to Discord's authorize page, with the sealed cookie. */
+async function toDiscord(cfg, returnTo, now, prompt) {
     const state = randomToken(32);
     const verifier = randomToken(32);
-    const ipKey = await limitKey('ip', ipBucket(clientIp(req)));
-    const r = await db.prepare(`INSERT INTO oauth_states (id_hash, verifier, return_to, ip_key, created, expires)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6
-        WHERE (SELECT COUNT(*) FROM oauth_states WHERE ip_key = ?4 AND expires > ?5) < ?7
-          AND (SELECT COUNT(*) FROM oauth_states WHERE expires > ?5) < ?8`)
-        .bind(await sha256Hex(state), verifier, returnTo, ipKey, now, now + STATE_TTL, OAUTH_PENDING_IP, OAUTH_PENDING_GLOBAL).run();
-    if ((r?.meta?.changes ?? 0) !== 1) {
-        const mine = await db.prepare('SELECT COUNT(*) AS n FROM oauth_states WHERE ip_key = ? AND expires > ?').bind(ipKey, now).first();
-        return outcomePage((mine?.n ?? 0) >= OAUTH_PENDING_IP ? 429 : 503, 'busy');
-    }
+    const sealed = await sealPending(cfg, { s: state, v: verifier, r: returnTo, e: now + STATE_TTL, p: prompt });
     const authorize = new URL(DISCORD_AUTHORIZE);
     authorize.search = new URLSearchParams({
         response_type: 'code',
@@ -559,19 +629,59 @@ async function discordStart(req, env, now) {
         state,
         code_challenge: await pkceChallenge(verifier),
         code_challenge_method: 'S256',
-        // Skips Discord's consent screen for someone who already authorised the app.
-        prompt: 'none'
+        // 'none' skips Discord's consent screen for someone who already authorised the app.
+        ...(prompt ? { prompt } : {})
     }).toString();
-    return redirect(authorize.href, [oauthCookie(state)]);
+    return redirect(authorize.href, [oauthCookie(sealed)]);
+}
+
+/**
+ * Only a page navigation the user made on this site (or typed / bookmarked) may
+ * start a sign-in. Browsers that send Fetch Metadata say so; without it (older
+ * browsers) the request is allowed.
+ */
+function startRefused(req) {
+    const site = req.headers.get('Sec-Fetch-Site');
+    const dest = req.headers.get('Sec-Fetch-Dest');
+    return (site !== null && site !== 'same-origin' && site !== 'none') || (dest !== null && dest !== 'document');
+}
+
+/**
+ * GET /api/auth/discord/start?return=#/route -> 302 to Discord's authorize page.
+ * Stateless: nothing is stored anywhere but the sealed __Host-oauth cookie
+ * (10 minutes), so there is no table of pending sign-ins to fill up and a start
+ * costs no D1 access. Refused for requests a browser marks as cross-site or as
+ * not a page navigation (an <img>, an iframe, a fetch, a link on another site):
+ * a page navigation goes to the account page instead, where the user can start
+ * signing in themselves; anything else gets an empty 403.
+ */
+async function discordStart(req, env, now) {
+    const cfg = discordConfig(env);
+    if (!cfg) return outcomePage(503, 'config');
+    if (startRefused(req)) {
+        const dest = req.headers.get('Sec-Fetch-Dest');
+        return dest === null || dest === 'document'
+            ? redirect(`${cfg.origin}/#/account`)
+            : new Response(null, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    }
+    const url = new URL(req.url);
+    const returnTo = safeReturn(url.searchParams.get('return'));
+    // The cookie has to be on the origin Discord sends the user back to.
+    if (url.origin !== cfg.origin) return redirect(`${cfg.origin}/api/auth/discord/start?return=${encodeURIComponent(returnTo)}`);
+    return toDiscord(cfg, returnTo, now, 'none');
 }
 
 /**
  * GET /api/auth/discord/callback?code&state (or ?error&state) from Discord.
- * The state must equal the browser's cookie (constant time), exist and be
- * unexpired; it is used up before anything else happens. Then the code is
- * exchanged with the stored PKCE verifier. A linked Discord account gets a
- * session and goes back to where it started; an unlinked one gets a link
- * ticket (10 min) and goes to the account page to link a player.
+ * The browser's sealed cookie must open and be unexpired, and the URL state
+ * must equal the state sealed in it (constant time). Only then is the cookie
+ * cleared (so a request carrying someone else's state can't cancel your
+ * sign-in), the sign-in counters reserved, and the code exchanged with the
+ * sealed PKCE verifier. A linked Discord account gets a session (replacing the
+ * one this browser sent) and goes back to where it started; an unlinked one
+ * gets a link ticket (10 min) and goes to the account page to link a player.
+ * If Discord couldn't skip its consent screen (prompt=none), the sign-in
+ * restarts once, showing the consent screen.
  */
 async function discordCallback(req, env, now) {
     const clear = clearOauthCookie();
@@ -580,38 +690,45 @@ async function discordCallback(req, env, now) {
     const db = env.DB;
     const q = new URL(req.url).searchParams;
     const state = q.get('state') || '';
-    const browserState = cookieValue(req, OAUTH_COOKIE);
-    if (!TOKEN_RE.test(state) || !browserState || !timingSafeEqual(enc.encode(state), enc.encode(browserState))) {
-        return outcomePage(400, 'state', [clear]);
-    }
-    const idHash = await sha256Hex(state);
-    const row = await db.prepare('SELECT verifier, return_to FROM oauth_states WHERE id_hash = ? AND expires > ?').bind(idHash, now).first();
-    if (!row) return outcomePage(400, 'state', [clear]);
-    // Single use: only the request that deletes the row goes on.
-    const used = await db.prepare('DELETE FROM oauth_states WHERE id_hash = ? AND expires > ?').bind(idHash, now).run();
-    if ((used?.meta?.changes ?? 0) !== 1) return outcomePage(400, 'state', [clear]);
+    const pending = await openPending(cfg, req, now);
+    // No usable pending sign-in in this browser (missing, forged, expired): clearing it costs nothing.
+    if (!pending) return outcomePage(400, 'state', [clear]);
+    // There is a pending sign-in, but this isn't its answer: leave it alone.
+    if (!TOKEN_RE.test(state) || !timingSafeEqual(enc.encode(state), enc.encode(pending.state))) return outcomePage(400, 'state');
 
     const error = q.get('error');
-    if (error) return error === 'access_denied' ? redirect('/#/account/error/denied', [clear]) : outcomePage(502, 'discord', [clear]);
+    if (error) {
+        if (error === 'access_denied') return redirect('/#/account/error/denied', [clear]);
+        // prompt=none on a first sign-in: ask again, this time with Discord's consent screen (only once).
+        if (pending.prompt === 'none' && PROMPT_ERRORS.has(error)) return toDiscord(cfg, pending.returnTo, now, '');
+        return outcomePage(502, 'discord', [clear]);
+    }
     const code = q.get('code') || '';
     if (!CODE_RE.test(code)) return outcomePage(400, 'discord', [clear]);
 
+    // Before calling Discord: finished sign-ins per IP bucket (protects Discord's token endpoint and D1).
+    if (!(await reserve(db, 'signin-ip', await limitKey(env, 'ip', ipBucket(clientIp(req))), now))) return outcomePage(429, 'busy', [clear]);
+
     let who;
     try {
-        who = await discordIdentity(cfg, code, row.verifier);
+        who = await discordIdentity(cfg, code, pending.verifier);
     } catch (e) {
         console.error('discord sign-in failed', e instanceof DiscordError ? e.message : e?.name);
         return outcomePage(e?.timeout ? 504 : 502, 'discord', [clear]);
     }
+    // ... and per Discord account (each one writes a session or a link ticket).
+    if (!(await reserve(db, 'signin-discord', await limitKey(env, 'discord', who.id), now))) return outcomePage(429, 'busy', [clear]);
+    const returnTo = pending.returnTo;
 
     const link = await db.prepare('SELECT link_id, discord_name FROM discord_links WHERE discord_id = ?').bind(who.id).first();
     if (link) {
         if (link.discord_name !== who.username) {
             await db.prepare('UPDATE discord_links SET discord_name = ?, updated = ? WHERE link_id = ?').bind(who.username, now, link.link_id).run();
         }
+        // Deletes the session this browser sent (whoever it belonged to) and issues a new one.
         const session = await createSession(req, db, link.link_id, now);
         if (!session) return outcomePage(409, 'failed', [clear]);
-        return redirect(`/${safeReturn(row.return_to)}`, [clear, clearLinkCookie(), session]);
+        return redirect(`/${returnTo}`, [clear, clearLinkCookie(), session]);
     }
 
     // Not linked yet: whoever was signed in in this browser is signed out, and
@@ -622,7 +739,7 @@ async function discordCallback(req, env, now) {
     if (oldSession) stmts.push(db.prepare('DELETE FROM auth_sessions WHERE id_hash = ?').bind(await sha256Hex(oldSession)));
     stmts.push(db.prepare('DELETE FROM link_tickets WHERE discord_id = ?').bind(who.id));
     stmts.push(db.prepare('INSERT INTO link_tickets (id_hash, discord_id, discord_name, return_to, created, expires) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(await sha256Hex(ticket), who.id, who.username, safeReturn(row.return_to), now, now + LINK_TTL));
+        .bind(await sha256Hex(ticket), who.id, who.username, returnTo, now, now + LINK_TTL));
     await db.batch(stmts);
     const cookies = [clear, linkCookie(ticket)];
     if (oldSession) cookies.push(clearSessionCookie());
@@ -640,6 +757,22 @@ async function findLinkTicket(req, db, now) {
 }
 
 const badTicket = () => new HttpError(401, 'Your Discord sign-in expired. Sign in with Discord again.', { code: 'link' });
+
+/**
+ * Counts a failed player check against this link ticket; the MAX_LINK_FAILS-th
+ * failure deletes the ticket (the user signs in with Discord again). Returns the
+ * error to throw. The counter is filed under the window of the ticket's expiry,
+ * so the hourly cleanup can't reset it while the ticket is still valid.
+ */
+async function linkFailed(env, ticket, error) {
+    const db = env.DB;
+    const row = await db.prepare(`INSERT INTO auth_limits (scope, key, sub, win, n) VALUES ('link-fail', ?1, '', ?2, 1)
+        ON CONFLICT (scope, key, win, sub) DO UPDATE SET n = n + 1 RETURNING n`)
+        .bind(await limitKey(env, 'ticket', ticket.id_hash), windowOf(ticket.expires)).first();
+    if ((row?.n ?? 0) < MAX_LINK_FAILS) return error;
+    await db.prepare('DELETE FROM link_tickets WHERE id_hash = ?').bind(ticket.id_hash).run();
+    return new HttpError(401, 'Too many failed tries. Sign in with Discord again to start over.', { code: 'link' });
+}
 
 /** Is `tag` on the latest roster snapshot? (A local read; no upstream call.) */
 async function onLatestRoster(db, tag) {
@@ -681,17 +814,20 @@ async function link(req, env, now) {
     try { api = new CocApi(env); } catch { throw new HttpError(503, 'Checking players isn\'t available right now.'); }
 
     // Reserve the attempt before any upstream call. Site-wide budget first as a
-    // read (refusing costs no write), then per IP bucket, then the budget itself.
-    const ipKey = await limitKey('ip', ipBucket(clientIp(req)));
+    // read (refusing costs no write), then per IP bucket and per Discord account
+    // (so one account can't use up the site-wide budget), then the budget itself.
+    const ipKey = await limitKey(env, 'ip', ipBucket(clientIp(req)));
+    const discordKey = await limitKey(env, 'discord', ticket.discord_id);
     if (await peek(db, 'verify-global', 'all', now) >= LIMITS['verify-global']) throw busy(now);
     if (!(await reserve(db, 'verify-ip', ipKey, now))) throw tooMany(now);
+    if (!(await reserve(db, 'verify-discord', discordKey, now))) throw tooMany(now, 'Too many player checks for this Discord account.');
     if (!(await reserve(db, 'verify-global', 'all', now))) throw busy(now);
 
     // The player must be in the clan per a LIVE lookup (done first, so a failure
     // doesn't use up the player's one-time in-game token).
-    const cur = await currentRole(env, tag, { now, fresh: true });
+    const cur = await currentRole(env, tag, { now, fresh: true, linking: true });
     if (cur.unconfirmed) throw roleUnavailable();
-    if (!cur.role) throw new HttpError(403, 'That player isn\'t in the clan. Only clan members can link a player.', { field: 'tag' });
+    if (!cur.role) throw await linkFailed(env, ticket, new HttpError(403, 'That player isn\'t in the clan. Only clan members can link a player.', { field: 'tag' }));
 
     let status;
     try {
@@ -701,9 +837,9 @@ async function link(req, env, now) {
         if (e.timeout) throw new HttpError(503, 'Clash of Clans didn\'t answer in time. Try again in a minute.');
         throw new HttpError(502, 'Couldn\'t reach Clash of Clans. Try again in a minute.');
     }
-    if (status === 'notFound') throw new HttpError(400, 'No player has that tag.', { field: 'tag' });
+    if (status === 'notFound') throw await linkFailed(env, ticket, new HttpError(400, 'No player has that tag.', { field: 'tag' }));
     if (status !== 'ok') {
-        throw new HttpError(400, 'That API token doesn\'t match this player. It changes after each use, so copy a fresh one.', { field: 'token' });
+        throw await linkFailed(env, ticket, new HttpError(400, 'That API token doesn\'t match this player. It changes after each use, so copy a fresh one.', { field: 'token' }));
     }
 
     // Ownership proven. Use up the ticket (another tab may have got there first).
@@ -782,7 +918,9 @@ async function unlink(req, env, now) {
     const db = env.DB;
     await db.batch([
         db.prepare('DELETE FROM auth_sessions WHERE link_id = ?').bind(row.link_id),
-        db.prepare('DELETE FROM discord_links WHERE link_id = ?').bind(row.link_id)
+        db.prepare('DELETE FROM discord_links WHERE link_id = ?').bind(row.link_id),
+        // Roles are only cached for linked players.
+        db.prepare('DELETE FROM role_cache WHERE tag = ?').bind(row.tag)
     ]);
     return { status: 200, body: { ok: true }, cookies: [clearSessionCookie()] };
 }
@@ -817,7 +955,8 @@ export async function handleAuth(req, env, name) {
             return new Response(JSON.stringify({ error: 'Method not allowed.' }), { status: 405, headers: authHeaders({ Allow: 'GET' }) });
         }
         try {
-            await ensureSchema(env.DB);
+            // Starting a sign-in never touches D1.
+            if (nav !== discordStart) await ensureSchema(env.DB);
             return await nav(req, env, Date.now());
         } catch (e) {
             console.error('sign-in error', e?.name, e?.message);
@@ -849,7 +988,6 @@ export async function cleanupAuth(db, now = Date.now()) {
         // Sessions of links that were removed or moved.
         db.prepare('DELETE FROM auth_sessions WHERE NOT EXISTS (SELECT 1 FROM discord_links l WHERE l.link_id = auth_sessions.link_id)'),
         db.prepare('DELETE FROM link_tickets WHERE expires <= ?').bind(now),
-        db.prepare('DELETE FROM oauth_states WHERE expires <= ?').bind(now),
         db.prepare('DELETE FROM auth_limits WHERE win < ?').bind(windowOf(now)),
         // Roles are only trusted for ROLE_TTL, so older entries go (at most about an hour after the lookup).
         db.prepare('DELETE FROM role_cache WHERE checked <= ?').bind(now - ROLE_TTL)
