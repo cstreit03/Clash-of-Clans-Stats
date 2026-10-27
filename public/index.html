@@ -10,10 +10,7 @@
     <link rel="icon" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23d9a21b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"%3E%3Cpath d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/%3E%3Cpath d="M9.5 6.5 6 3H3v3l3.5 3.5"/%3E%3C/svg%3E'>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script>
-        // Apply the saved theme before first paint to avoid a flash.
-        try { const t = JSON.parse(localStorage.getItem('cocstats:theme')); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
-    </script>
+    <script src="js/theme.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
     <link rel="stylesheet" href="css/app.css">
 </head>
@@ -37,6 +34,7 @@
                     <span id="reloadIcon" aria-hidden="true"></span>
                 </button>
                 <button type="button" class="icon-btn" id="themeBtn" aria-label="Toggle dark mode"></button>
+                <div class="account" id="account"></div>
             </div>
         </div>
     </header>
