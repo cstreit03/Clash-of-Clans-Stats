@@ -91,29 +91,65 @@ export function ownersToAssignments(war, plan, owners) {
 /** Most bases one member can be given: one per attack. */
 export const MAX_TARGETS = 2;
 
-/**
- * "Shift" helper: members at map position `from` and below (not opted out)
- * take the enemy bases in order, starting `by` places away: up toward #1
- * when `by` is positive, down when it's negative. With #3 and #6 opted out,
- * shifting from #4 up 1 gives #4 → #3, #5 → #4, #7 → #5, #8 → #6…; shifting
- * from #4 down 1 gives #4 → #5, #5 → #6… Their old bases are freed first,
- * and bases kept by members above `from` are skipped. Members who run out of
- * bases are left without one, and leftover bases stay free to give out.
+/*
+ * Bulk edits on a selection of our members. Each returns { owners, missed }:
+ * the new base owners, and the selected members left without a target
+ * because the base they'd move to has someone who isn't selected.
+ * Opted-out members are never moved. Selected members' bases are freed
+ * first, so the selection moves together.
  */
-export function shiftOwners(war, optedOut, owners, from = 1, by = 1) {
+function freeSelected(war, owners, selected, optedOut) {
     const out = new Set(optedOut);
+    const picked = byPos(war.clan.members).filter(m => selected.has(m.tag) && !out.has(m.tag));
+    const tags = new Set(picked.map(m => m.tag));
     const next = new Map(owners);
-    const moving = byPos(war.clan.members).filter(m => m.mapPosition >= from && !out.has(m.tag));
-    const moved = new Set(moving.map(m => m.tag));
-    for (const [b, a] of next) if (moved.has(a)) next.set(b, null);
-    const bases = byPos(war.opponent.members);
-    let i = bases.findIndex(e => e.mapPosition >= Math.max(1, from - by));
-    for (const m of moving) {
-        while (i >= 0 && i < bases.length && next.get(bases[i].tag)) i++;
-        if (i < 0 || i >= bases.length) break;
-        next.set(bases[i++].tag, m.tag);
+    const before = new Map(picked.map(m => [m.tag, []]));
+    for (const [b, a] of next) if (tags.has(a)) { before.get(a).push(b); next.set(b, null); }
+    return { picked, next, before };
+}
+
+/** Each selected member's targets move `by` bases: up toward #1 when positive, down when negative. */
+export function moveSelected(war, owners, selected, optedOut, by) {
+    const { picked, next, before } = freeSelected(war, owners, selected, optedOut);
+    const pos = new Map(war.opponent.members.map(e => [e.tag, e.mapPosition]));
+    const at = new Map(war.opponent.members.map(e => [e.mapPosition, e.tag]));
+    const missed = [];
+    for (const m of picked) {
+        // A member without a target moves from their mirror position.
+        const from = before.get(m.tag).length ? before.get(m.tag) : [at.get(m.mapPosition)].filter(Boolean);
+        let got = 0;
+        for (const b of from) {
+            const to = at.get(pos.get(b) - by);
+            if (to && !next.get(to)) { next.set(to, m.tag); got++; }
+        }
+        if (!got) missed.push(m.tag);
     }
-    return next;
+    return { owners: next, missed };
+}
+
+/**
+ * The selected members take the free bases in map order, one each (top
+ * selected member gets the highest free base): closes the gaps left by
+ * opted-out members in one go.
+ */
+export function fillGaps(war, owners, selected, optedOut) {
+    const { picked, next } = freeSelected(war, owners, selected, optedOut);
+    const free = byPos(war.opponent.members).filter(e => !next.get(e.tag));
+    const missed = [];
+    picked.forEach((m, i) => { if (free[i]) next.set(free[i].tag, m.tag); else missed.push(m.tag); });
+    return { owners: next, missed };
+}
+
+/** The selected members go back to their mirror base (if nobody else has it). */
+export function mirrorSelected(war, owners, selected, optedOut) {
+    const { picked, next } = freeSelected(war, owners, selected, optedOut);
+    const at = new Map(war.opponent.members.map(e => [e.mapPosition, e.tag]));
+    const missed = [];
+    for (const m of picked) {
+        const b = at.get(m.mapPosition);
+        if (b && !next.get(b)) next.set(b, m.tag); else missed.push(m.tag);
+    }
+    return { owners: next, missed };
 }
 
 /**
