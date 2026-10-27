@@ -60,7 +60,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
 | Donations | Donated, received, net and ratio for any snapshot date |
-| Inactive members | Current members flagged for missed war attacks, low donations or low troops received over a time range, with adjustable thresholds; donations are summed across season resets and counted only since a member joined. Filter by war type, show only flagged or everyone |
+| Inactive members | Current members who missed war attacks, donated few troops or received few troops over a time range, one table per signal, with adjustable thresholds; donations are summed across season resets and counted only since a member joined. Filter by war type |
 | Raid Weekends | Capital gold per weekend and a player-by-weekend gold sheet |
 | Roster composition | Town Hall levels, roles and leagues |
 
