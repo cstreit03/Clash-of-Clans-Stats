@@ -92,7 +92,7 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 ![Raids](demo-images/raids.png)
 
 ### Clan Games
-Each Clan Games gets a page with every member's points, the clan total against the six reward tiers, who maxed out and who hasn't started, with Excel and PDF export. Past games stay selectable.
+Each Clan Games gets a page with every member's points, the clan total against the six reward tiers, who reached the 4,000 points needed for rewards, who maxed out at 10,000 and who hasn't started, with Excel and PDF export. Past games stay selectable.
 
 The Clash of Clans API has no Clan Games endpoint (and no schedule), so points come from each player's **Games Champion** achievement, which counts every Clan Games point they have ever earned and only moves while Clan Games run. Every member is read every 6 hours, all month. The first time anyone's value rises, the games have started: each member's last reading from before then is their baseline, and members are read every 30 minutes. Once nobody's value has changed for 36 hours, the games are over. Points are the latest value minus the baseline, so no dates are assumed and points earned before the start was noticed still count. Members with no reading from before the start (joined during the games, or a deployment that began mid-games) are marked **Joined late**: points they earned before their first reading are missing. Points earned for another clan during the same games count too, since the achievement can't tell them apart.
 
