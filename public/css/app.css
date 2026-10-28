@@ -544,7 +544,7 @@ a.card:hover .report-tile h3 { color: var(--accent); }
 .tiers li.reached .bar-fill { background: var(--accent); }
 .games-pts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .games-pts .bar-track { width: 100px; flex: none; position: relative; }
-/* The reward threshold (REWARD_POINTS / MAX_POINTS of the way along). */
+/* The bonus threshold (BONUS_POINTS / MAX_POINTS of the way along). */
 .games-pts .bar-track::after { content: ''; position: absolute; top: 0; bottom: 0; left: 40%; width: 2px; background: var(--text-2); opacity: 0.55; }
 .games-pts b { min-width: 52px; }
 

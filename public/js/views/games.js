@@ -9,10 +9,10 @@ import { esc, num, thImg, fmtSeason, timeAgo } from '../util.js';
 import { select, bindSelect, kpi, mountTable, tableData, exportButtons, noDataMessage } from '../ui.js';
 import { exportExcel, exportPdf, bindExports } from '../export.js';
 
-/** Most points one player can earn in a Clan Games. */
+/** Most points one player can earn in a Clan Games (past BONUS_POINTS they only add to the clan total). */
 export const MAX_POINTS = 10000;
-/** Points a player needs to claim the rewards of every tier the clan unlocks. */
-export const REWARD_POINTS = 4000;
+/** Points that earn a player the bonus reward. */
+export const BONUS_POINTS = 4000;
 /** Clan points needed to unlock each reward tier. */
 export const TIERS = [3000, 7500, 12000, 18000, 30000, 50000];
 
@@ -33,8 +33,8 @@ export function playerRows(season) {
 
 function statusBadges(r, live) {
     const out = [];
-    if (r.points >= MAX_POINTS) out.push('<span class="badge gold">Maxed</span>');
-    else if (r.points >= REWARD_POINTS) out.push(`<span class="badge win" title="${num(REWARD_POINTS)}+ points: can claim every unlocked tier's reward">Rewards earned</span>`);
+    if (r.points >= BONUS_POINTS) out.push(`<span class="badge gold" title="${num(BONUS_POINTS)}+ points: earned the bonus reward">Bonus earned</span>`);
+    if (r.points >= MAX_POINTS) out.push(`<span class="badge draw" title="Reached the ${num(MAX_POINTS)}-point cap">Maxed</span>`);
     else if (r.points === 0) out.push(live ? '<span class="badge draw">Not started</span>' : '<span class="badge loss">No points</span>');
     if (r.late) out.push('<span class="badge warn" title="First read after the games started: points earned before then are not counted">Joined late</span>');
     if (!r.inClan) out.push('<span class="badge draw">Left clan</span>');
@@ -42,7 +42,7 @@ function statusBadges(r, live) {
 }
 
 const statusText = (r, live) => [
-    r.points >= MAX_POINTS ? 'Maxed' : r.points >= REWARD_POINTS ? 'Rewards earned' : r.points === 0 ? (live ? 'Not started' : 'No points') : '',
+    r.points >= MAX_POINTS ? 'Bonus earned, maxed' : r.points >= BONUS_POINTS ? 'Bonus earned' : r.points === 0 ? (live ? 'Not started' : 'No points') : '',
     r.late ? 'Joined late' : '', !r.inClan ? 'Left clan' : ''
 ].filter(Boolean).join(', ');
 
@@ -83,7 +83,7 @@ export function render(root, { season: wanted }) {
     const total = rows.reduce((s, r) => s + r.points, 0);
     const scored = rows.filter(r => r.points > 0);
     const maxed = rows.filter(r => r.points >= MAX_POINTS).length;
-    const earned = rows.filter(r => r.points >= REWARD_POINTS).length;
+    const bonus = rows.filter(r => r.points >= BONUS_POINTS).length;
     const late = rows.filter(r => r.late).length;
     const sub = live ? `<span class="badge live">Live</span> first points ${esc(fmtTime(season.start))} · latest ${esc(timeAgo(season.lastChange))}`
         : `${esc(fmtTime(season.start))} – ${esc(fmtTime(season.end))}`;
@@ -100,13 +100,13 @@ export function render(root, { season: wanted }) {
             <div class="kpis">
                 ${kpi('Clan points', num(total), `${TIERS.filter(t => total >= t).length} of ${TIERS.length} tiers`)}
                 ${kpi('Participants', `${scored.length}<span class="muted" style="font-size:16px;font-weight:600"> / ${rows.length}</span>`, 'members with points')}
-                ${kpi('Rewards earned', num(earned), `${num(REWARD_POINTS)}+ points · ${num(maxed)} maxed at ${num(MAX_POINTS)}`)}
+                ${kpi('Bonus earned', num(bonus), `${num(BONUS_POINTS)}+ points${maxed ? ` · ${num(maxed)} maxed at ${num(MAX_POINTS)}` : ''}`)}
                 ${kpi('Average', scored.length ? num(total / scored.length) : '—', 'per participant')}
             </div>
             ${tiersHtml(total)}
             <section class="card" aria-labelledby="players-h">
                 <div class="card-head"><div><h2 class="card-title" id="players-h">Players</h2>
-                    <p class="card-sub">${num(REWARD_POINTS)} points earn the rewards (marked on each bar) · ${num(MAX_POINTS)} max per player</p></div></div>
+                    <p class="card-sub">${num(BONUS_POINTS)} points earn the bonus reward (marked on each bar); points past that only add to the clan total, up to ${num(MAX_POINTS)}</p></div></div>
                 <div id="gamesTable"></div>
             </section>
             <p class="note">${howto}${late ? ` ${late === 1 ? 'One player was' : `${late} players were`} first read after the games started
@@ -127,6 +127,6 @@ export function render(root, { season: wanted }) {
     const sheet = () => ({ name: 'Players', ...tableData(columns, [...rows].sort((a, b) => b.points - a.points)) });
     bindExports(root, {
         xlsx: () => exportExcel(title, [sheet()]),
-        pdf: () => { const s = sheet(); return exportPdf(title, `${num(total)} clan points · ${scored.length} participants · ${earned} earned rewards · ${maxed} maxed`, [{ title: s.name, header: s.header, body: s.body }]); }
+        pdf: () => { const s = sheet(); return exportPdf(title, `${num(total)} clan points · ${scored.length} participants · ${bonus} earned the bonus · ${maxed} maxed`, [{ title: s.name, header: s.header, body: s.body }]); }
     });
 }
