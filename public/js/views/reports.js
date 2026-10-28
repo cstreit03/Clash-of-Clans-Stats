@@ -13,6 +13,7 @@ import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
 import { planApplies, effectivePlan, classifyWar, planSummary, VERDICTS } from '../warPlan.js';
 import { loadWarPlans } from '../store.js';
 import { plansLockedHtml, plansState } from './warPlanCard.js';
+import { playerRows as gamesRows, isLive, TIERS as GAMES_TIERS, BONUS_POINTS, MAX_POINTS } from './games.js';
 
 const pctCell = (v, digits = 0) => v == null ? '—' : `${(v * 100).toFixed(digits)}%`;
 const fix = (v, d = 2) => v == null ? '—' : v.toFixed(d);
@@ -85,7 +86,7 @@ const REPORTS = [
             draw();
             const sub = () => `${rangeLabel(s.range)} · ${s.kind === 'all' ? 'all wars' : s.kind === 'cwl' ? 'CWL wars' : 'regular wars'}`;
             return {
-                xlsx: () => exportExcel('Member war performance', [{ name: 'Members', ...tableData(allColumns, table.getSorted()) }]),
+                xlsx: () => exportExcel('Member war performance', [{ name: 'Members', ...tableData(allColumns, table.getSorted()) }], { subtitle: sub() }),
                 pdf: () => exportPdf('Member war performance', sub(), [tableData(visibleColumns, table.getSorted())])
             };
         }
@@ -152,8 +153,8 @@ const REPORTS = [
                 xlsx: () => exportExcel('Clan war statistics', [
                     { name: 'Wars', ...tableData(columns, table.getSorted()) },
                     { name: 'By month', header: ['Month', 'Wins', 'Losses', 'Draws'], body: [...recordByMonth(entries())].map(([m, r]) => [m, r.win, r.loss, r.draw]) }
-                ]),
-                pdf: () => exportPdf('Clan war statistics', s.kind === 'all' ? 'All wars' : s.kind, [tableData(columns, table.getSorted())], { charts: [body.querySelector('#wsMonths')] })
+                ], { subtitle: kindLabel(s.kind) }),
+                pdf: () => exportPdf('Clan war statistics', kindLabel(s.kind), [tableData(columns, table.getSorted())], { charts: [body.querySelector('#wsMonths')] })
             };
         }
     },
@@ -294,7 +295,7 @@ const REPORTS = [
                     { name: 'By member', ...tableData(memberCols, members.getSorted()) },
                     { name: 'Attacks', ...tableData(attackCols, rows), cols: [...(single ? [] : [28]), 8, 24, 8, 24, 24, 16, 20, 90] },
                     { name: 'Plans', header: ['War start', 'Opponent', 'Plan', 'Summary', 'Opted out', 'Hourly timing'], body: planRows(), cols: [12, 24, 32, 90, 30, 14] }
-                ]),
+                ], { subtitle: sub() }),
                 pdf: () => exportPdf(title, sub(), [
                     { title: 'By member', ...tableData(memberCols, members.getSorted()) },
                     { title: 'Every attack', ...tableData(attackCols, rows) }
@@ -368,7 +369,7 @@ const REPORTS = [
                     { name: 'Members per day', header: ['Date', 'Members', 'Clan level', 'War wins', 'War losses'], body: daily.map(d => [d.date, d.member_count, d.clan_level, d.war_wins, d.war_losses]) },
                     { name: 'Roster changes', ...tableData(evCols, events) },
                     { name: 'Tenure', ...tableData(tnCols, tenure) }
-                ]),
+                ], { subtitle: `${members().length} members` }),
                 pdf: () => exportPdf('Membership', `${members().length} members`, [{ title: 'Roster changes', ...tableData(evCols, events) }, { title: 'Tenure', ...tableData(tnCols, tenure) }], { charts: [body.querySelector('#msCount')] })
             };
         }
@@ -401,7 +402,7 @@ const REPORTS = [
             bindSelect(body, 'date', v => { s.date = v; draw(); });
             draw();
             return {
-                xlsx: () => exportExcel(`Donations ${s.date}`, [{ name: 'Donations', ...tableData(columns, table.getSorted()) }]),
+                xlsx: () => exportExcel(`Donations ${s.date}`, [{ name: 'Donations', ...tableData(columns, table.getSorted()) }], { subtitle: `Season to ${fmtDate(s.date)}` }),
                 pdf: () => exportPdf('Donations', `Season to ${fmtDate(s.date)}`, [tableData(columns, table.getSorted())])
             };
         }
@@ -558,7 +559,7 @@ const REPORTS = [
                     { name: 'Thresholds', header: ['Setting', 'Value'], cols: [36, 16], body: [
                         ['Time range', rangeLabel(s.range)], ['War type', kindLabel(s.kind)],
                         ...signals.map(k => [thresholdLabels[k], limits[k]])] }
-                ]),
+                ], { subtitle: `${rangeLabel(s.range)} · ${kindLabel(s.kind)} · ${rules()}` }),
                 pdf: () => exportPdf('Inactive members', `${rangeLabel(s.range)} · ${kindLabel(s.kind)} · ${rules()}`,
                     signals.map(k => ({ title: `${signalNames[k]}${sorted(k).length ? '' : limits[k] > 0 ? ': nobody' : ': signal off'}`, ...tableData(visible(k), sorted(k)) })))
             };
@@ -602,8 +603,102 @@ const REPORTS = [
             mountTable(body.querySelector('#rdTable'), { columns: wkCols, rows: [...raids].reverse(), caption: 'Raid Weekends', noun: 'weekends' });
             const mx = mountTable(body.querySelector('#rdMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Capital gold by player', noun: 'players' });
             return {
-                xlsx: () => exportExcel('Raid Weekends', [{ name: 'Weekends', ...tableData(wkCols, [...raids].reverse()) }, { name: 'Gold by player', ...tableData(mxCols, mx.getSorted()) }]),
+                xlsx: () => exportExcel('Raid Weekends', [{ name: 'Weekends', ...tableData(wkCols, [...raids].reverse()) }, { name: 'Gold by player', ...tableData(mxCols, mx.getSorted()) }], { subtitle: `${raids.length} weekends` }),
                 pdf: () => exportPdf('Raid Weekends', `${raids.length} weekends`, [{ title: 'Weekends', ...tableData(wkCols, [...raids].reverse()) }, { title: 'Gold by player', ...tableData(mxCols, mx.getSorted()) }], { charts: [body.querySelector('#rdChart')] })
+            };
+        }
+    },
+    {
+        id: 'clan-games', icon: icons.games, title: 'Clan Games',
+        desc: 'Clan points, participation and bonus rewards per Clan Games, and every player’s points across them.',
+        render(body, s) {
+            const all = store.games?.seasons || [];
+            if (!all.length) { body.innerHTML = '<div class="card empty"><strong>No Clan Games tracked yet</strong>The report fills in once a member earns their first points.</div>'; return null; }
+            s.count ??= '6'; s.current ??= 'current';
+            const seasons = (s.count === 'all' ? all : all.slice(0, +s.count)).slice().reverse();   // oldest first
+            const current = new Set(members().map(m => m.tag));
+            const label = (x) => `${fmtSeason(x.season)}${isLive(x) ? ' (live)' : ''}`;
+
+            const summary = seasons.map(x => {
+                const rows = gamesRows(x);
+                const total = rows.reduce((a, r) => a + r.points, 0);
+                const scored = rows.filter(r => r.points > 0);
+                return { season: x.season, live: isLive(x), start: x.start, end: x.end, total, players: rows.length, participants: scored.length,
+                    bonus: rows.filter(r => r.points >= BONUS_POINTS).length, maxed: rows.filter(r => r.points >= MAX_POINTS).length,
+                    avg: scored.length ? total / scored.length : null, tiers: GAMES_TIERS.filter(t => total >= t).length };
+            });
+            const players = new Map();
+            seasons.forEach((x, i) => gamesRows(x).forEach(r => {
+                const p = players.get(r.tag) || { tag: r.tag, name: r.name, th: r.townHall, points: Array(seasons.length).fill(null), total: 0, played: 0, bonus: 0 };
+                p.points[i] = r.points; p.total += r.points; p.played += r.points > 0 ? 1 : 0; p.bonus += r.points >= BONUS_POINTS ? 1 : 0;
+                p.th = r.townHall || p.th;
+                players.set(r.tag, p);
+            }));
+            const matrix = [...players.values()].filter(p => s.current === 'everyone' || current.has(p.tag))
+                .map(p => ({ ...p, current: current.has(p.tag), avg: p.played ? p.total / p.played : null }));
+
+            const latest = summary.at(-1);
+            const best = [...summary].sort((a, b) => b.total - a.total)[0];
+            body.innerHTML = `<div class="controls">
+                    ${seg('count', 'Clan Games', [{ value: '3', label: 'Last 3' }, { value: '6', label: 'Last 6' }, { value: '12', label: 'Last 12' }, { value: 'all', label: 'All tracked' }], s.count)}
+                    ${chips('current', 'Members', [{ value: 'current', label: 'Current members' }, { value: 'everyone', label: 'Include former' }], s.current)}
+                </div>
+                <div class="kpis">
+                    ${kpi('Latest', num(latest.total), `${label(latest)} · ${latest.tiers} of ${GAMES_TIERS.length} tiers`)}
+                    ${kpi('Best', num(best.total), fmtSeason(best.season))}
+                    ${kpi('Avg participants', num(summary.reduce((a, x) => a + x.participants, 0) / summary.length), `over ${summary.length} Clan Games`)}
+                    ${kpi('Bonus earned', num(summary.reduce((a, x) => a + x.bonus, 0)), `times players reached ${num(BONUS_POINTS)}`)}
+                </div>
+                <section class="card"><div class="card-head"><div><h2 class="card-title">Clan points per Clan Games</h2><p class="card-sub">Gold line: top reward tier (${num(GAMES_TIERS.at(-1))})</p></div></div>
+                    <div class="chart-box sm"><canvas id="cgChart" aria-label="Clan points per Clan Games"></canvas></div></section>
+                <section class="card"><div class="card-head"><h2 class="card-title">Clan Games</h2></div><div id="cgSeasons"></div></section>
+                <section class="card"><div class="card-head"><div><h2 class="card-title">Points by player</h2><p class="card-sub">${num(BONUS_POINTS)}+ points earn the bonus reward (bold); — means not in the clan for those games</p></div></div><div id="cgMatrix"></div></section>`;
+
+            chart(body.querySelector('#cgChart'), {
+                type: 'bar',
+                data: { labels: summary.map(x => fmtSeason(x.season)), datasets: [
+                    { type: 'line', label: 'Top tier', data: summary.map(() => GAMES_TIERS.at(-1)), borderColor: cssVar('--accent-solid'), borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0 },
+                    { label: 'Clan points', data: summary.map(x => x.total), backgroundColor: cssVar('--series-1'), borderRadius: 4, maxBarThickness: 40 }] },
+                options: { plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => v >= 1000 ? `${Math.round(v / 1000)}k` : v } } } }
+            });
+            const pts = (v) => v == null ? '' : v;
+            const ssCols = [
+                { key: 'season', label: 'Clan Games', value: r => r.season, render: r => `<a class="player-link" href="#/games/${encodeURIComponent(r.season)}">${esc(fmtSeason(r.season))}</a>${r.live ? ' <span class="badge live">Live</span>' : ''}`, exportValue: r => `${r.season}${r.live ? ' (live)' : ''}` },
+                { key: 'total', label: 'Clan points', num: true, value: r => r.total, render: r => `<b>${num(r.total)}</b>` },
+                { key: 'tiers', label: 'Tiers', num: true, value: r => r.tiers, render: r => `${r.tiers}/${GAMES_TIERS.length}` },
+                { key: 'participants', label: 'Participants', num: true, value: r => r.participants, render: r => `${r.participants}/${r.players}` },
+                { key: 'players', label: 'Players read', num: true, value: r => r.players, hidden: true },
+                { key: 'bonus', label: 'Bonus earned', num: true, value: r => r.bonus },
+                { key: 'maxed', label: 'Maxed', num: true, value: r => r.maxed },
+                { key: 'avg', label: 'Avg per participant', num: true, value: r => r.avg, render: r => r.avg == null ? '—' : num(r.avg), exportValue: r => r.avg == null ? '' : Math.round(r.avg) }
+            ];
+            const mxCols = [
+                { key: 'name', label: 'Player', sticky: true, value: r => r.name, render: r => `${r.th ? playerCell(r) : `<div class="cell-player"><span title="${esc(r.name)}">${esc(r.name)}</span></div>`}${r.current ? '' : ' <span class="badge">Former</span>'}` },
+                ...seasons.map((x, i) => ({ key: `s${i}`, label: fmtSeason(x.season), num: true, value: p => p.points[i],
+                    render: p => p.points[i] == null ? '<span class="muted">—</span>' : p.points[i] >= BONUS_POINTS ? `<b>${num(p.points[i])}</b>` : num(p.points[i]), exportValue: p => pts(p.points[i]) })),
+                { key: 'played', label: 'Took part', num: true, title: 'Clan Games with points', value: r => r.played },
+                { key: 'bonus', label: 'Bonus', num: true, title: `Clan Games with ${num(BONUS_POINTS)}+ points`, value: r => r.bonus },
+                { key: 'avg', label: 'Average', num: true, title: 'Per Clan Games taken part in', value: r => r.avg, render: r => r.avg == null ? '—' : num(r.avg), exportValue: r => r.avg == null ? '' : Math.round(r.avg) },
+                { key: 'total', label: 'Total', num: true, value: r => r.total, render: r => `<b>${num(r.total)}</b>` }
+            ];
+            const ssVisible = ssCols.filter(c => !c.hidden);
+            const newestFirst = [...summary].reverse();
+            mountTable(body.querySelector('#cgSeasons'), { columns: ssVisible, rows: newestFirst, sort: { key: 'season', dir: 'desc' }, caption: 'Clan Games', noun: 'Clan Games' });
+            const mx = mountTable(body.querySelector('#cgMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Clan Games points by player', noun: 'players' });
+
+            bindToggle(body, 'count', v => { s.count = v; s.rerender(); });
+            bindToggle(body, 'current', v => { s.current = v; s.rerender(); });
+
+            const sub = `${summary.length} Clan Games, ${fmtSeason(summary[0].season)} – ${fmtSeason(latest.season)} · ${s.current === 'current' ? 'current members' : 'including former members'}`;
+            return {
+                xlsx: () => exportExcel('Clan Games', [
+                    { name: 'Clan Games', ...tableData(ssCols, newestFirst) },
+                    { name: 'Points by player', ...tableData(mxCols, mx.getSorted()), cols: [22, ...seasons.map(() => 11), 10, 8, 10, 10] }
+                ], { subtitle: sub }),
+                pdf: () => exportPdf('Clan Games', sub, [
+                    { title: 'Clan Games', ...tableData(ssVisible, newestFirst) },
+                    { title: 'Points by player', ...tableData(mxCols, mx.getSorted()) }
+                ], { charts: [body.querySelector('#cgChart')] })
             };
         }
     },
@@ -632,7 +727,7 @@ const REPORTS = [
                     { name: 'Roster', header, body: rowsOut() },
                     { name: 'Town Halls', header: ['Town Hall', 'Members'], body: th.map(([lv, n]) => [lv, n]) },
                     { name: 'Roles', header: ['Role', 'Members'], body: roles.map(([r, n]) => [roleNames[r] || r, n]) }
-                ]),
+                ], { subtitle: `${list.length} members` }),
                 pdf: () => exportPdf('Roster composition', `${list.length} members`, [{ title: 'Town Halls', header: ['Town Hall', 'Members'], body: th.map(([lv, n]) => [`TH${lv}`, n]) }, { title: 'Roster', header, body: rowsOut() }])
             };
         }

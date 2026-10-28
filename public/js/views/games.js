@@ -125,8 +125,9 @@ export function render(root, { season: wanted }) {
 
     const title = `Clan Games ${season.season}`;
     const sheet = () => ({ name: 'Players', ...tableData(columns, [...rows].sort((a, b) => b.points - a.points)) });
+    const summary = `${num(total)} clan points · ${scored.length} participants · ${bonus} earned the bonus · ${maxed} maxed`;
     bindExports(root, {
-        xlsx: () => exportExcel(title, [sheet()]),
-        pdf: () => { const s = sheet(); return exportPdf(title, `${num(total)} clan points · ${scored.length} participants · ${bonus} earned the bonus · ${maxed} maxed`, [{ title: s.name, header: s.header, body: s.body }]); }
+        xlsx: () => exportExcel(title, [sheet()], { subtitle: summary }),
+        pdf: () => { const s = sheet(); return exportPdf(title, summary, [{ title: s.name, header: s.header, body: s.body }]); }
     });
 }

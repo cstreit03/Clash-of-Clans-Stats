@@ -6,7 +6,7 @@
 import { esc, thImg, starsHtml, fmtSeason, prefs } from '../util.js';
 import { mountTable } from '../ui.js';
 import { cwlAttackRows, cwlSummary, defaultWeights, weightLabels, scoreRow } from '../stats.js';
-import { exportExcel, exportPdf } from '../export.js';
+import { exportExcel, exportPdf, XLSX_FIRST_ROW } from '../export.js';
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -104,22 +104,22 @@ export function mountScorecard(root, season) {
  */
 function exportScorecardExcel(title, season, { rows, summary }, weights, rounds) {
     const keys = Object.keys(defaultWeights);
-    const wRef = Object.fromEntries(keys.map((k, i) => [k, `Scoring!$B$${i + 2}`]));
+    const wRef = Object.fromEntries(keys.map((k, i) => [k, `Scoring!$B$${i + XLSX_FIRST_ROW}`]));
 
     const attackHeader = ['Player', 'Tag', 'TH', 'Round', 'Opponent clan', 'Map pos', 'Target pos', 'Target TH', 'TH diff', 'Stars', 'Destruction %', 'Three-star', 'Missed', 'Stars conceded', 'Score'];
     const attackBody = rows.map((r, i) => {
-        const n = i + 2;
+        const n = i + XLSX_FIRST_ROW;
         return [r.name, r.tag, r.th, r.round, r.opponent, r.mapPos, r.defPos ?? '', r.defTh ?? '', r.thDiff ?? '',
             r.stars ?? '', r.destruction ?? '', r.triple, r.missed, r.conceded,
             { f: `N(J${n})*${wRef.star}+N(K${n})*${wRef.destruction}+L${n}*${wRef.triple}+N(I${n})*${wRef.thDiff}+M${n}*${wRef.missed}+N${n}*${wRef.conceded}`, v: round2(scoreRow(r, weights)) }];
     });
-    const last = rows.length + 1;
-    const A = (col) => `Attacks!$${col}$2:$${col}$${last}`;
+    const last = rows.length + XLSX_FIRST_ROW - 1;
+    const A = (col) => `Attacks!$${col}$${XLSX_FIRST_ROW}:$${col}$${last}`;
 
     const summaryHeader = ['Rank', 'Player', 'Tag', 'TH', ...Array.from({ length: rounds }, (_, i) => `R${i + 1} score`), 'Wars', 'Attacks', 'Missed', 'Stars', 'Three-stars', 'Avg destruction %', 'Stars conceded', 'Total score'];
     const col = (k) => colName(k);
     const summaryBody = summary.map((p, i) => {
-        const n = i + 2;
+        const n = i + XLSX_FIRST_ROW;
         const tag = `$C${n}`;
         const roundCells = Array.from({ length: rounds }, (_, r) => ({ f: `SUMIFS(${A('O')},${A('B')},${tag},${A('D')},${r + 1})`, v: round2(p.rounds[r + 1]?.score ?? 0) }));
         return [i + 1, p.name, p.tag, p.th, ...roundCells,

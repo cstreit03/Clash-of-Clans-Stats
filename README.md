@@ -63,7 +63,7 @@ The API only exposes the current season's group, so CWL history starts from the 
 ![CWL scorecard](demo-images/cwl-scorecard.png)
 
 ### <img src="demo-images/icons/reports.svg" width="20" height="20" alt=""> Reports
-Pick a report, view it, export it to **Excel or PDF**:
+Pick a report, view it, export it to **Excel or PDF**. Exports are styled like the site: a dark header with the clan's badge, name, tag, level and member count, gold accents and dark table headers (the PDF repeats the header and adds page numbers on every page; every Excel sheet has it above a frozen, filterable table).
 
 | Report | What's in it |
 |---|---|
@@ -75,6 +75,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 | Donations | Donated, received, net and ratio for any snapshot date |
 | Inactive members | Current members who missed war attacks, donated few troops or received few troops over a time range, one table per signal, with adjustable thresholds; donations are summed across season resets and counted only since a member joined. Filter by war type |
 | Raid Weekends | Capital gold per weekend and a player-by-weekend gold sheet |
+| Clan Games | Clan points, reward tiers reached, participants, bonus earned and maxed per Clan Games, a chart of clan points against the top tier, and every player's points across the last 3, 6, 12 or all tracked Clan Games. Filter by current/former members |
 | Roster composition | Town Hall levels, roles and leagues |
 
 ![Reports](demo-images/reports.png)

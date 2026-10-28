@@ -123,12 +123,30 @@ async function handleApi(req, env, url, ctx, meta) {
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
     if (path === 'status') return json(await api.getStatus(db));
+    if (path === 'clan-badge') return clanBadge(db);
     const route = publicRoute(path, url, db);
     if (!route) return json({ error: 'not found' }, 404);
     let version = meta.data_version || meta.last_success || 'none';
     // Clan Games readings land between collections (see games.js).
     if (path === 'clan-games') version += `|${meta.games_version || ''}`;
     return cachedPublic(url, path, route, String(version), ctx);
+}
+
+const BADGE_ORIGIN = 'https://api-assets.clashofclans.com/';
+
+/**
+ * The clan's own badge, same-origin, so exports can draw it into PDFs and
+ * workbooks (the asset CDN sends no CORS headers). Only ever this one image:
+ * the URL comes from the stored clan profile, never from the request.
+ */
+async function clanBadge(db) {
+    const row = await db.prepare('SELECT data FROM clan_daily ORDER BY date DESC LIMIT 1').first();
+    const urls = row ? JSON.parse(row.data).badgeUrls || {} : {};
+    const src = urls.medium || urls.large || urls.small;
+    if (typeof src !== 'string' || !src.startsWith(BADGE_ORIGIN)) return json({ error: 'not found' }, 404);
+    const res = await fetch(src, { cf: { cacheTtl: 86400, cacheEverything: true } });
+    if (!res.ok || !(res.headers.get('Content-Type') || '').startsWith('image/png')) return json({ error: 'badge unavailable' }, 502);
+    return new Response(res.body, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' } });
 }
 
 /**
