@@ -451,7 +451,7 @@ async function sessionRow(req, env, now) {
     const db = env.DB;
     const id = await sha256Hex(token);
     // The link must still exist: unlinking or moving the player ends the session.
-    const row = await db.prepare(`SELECT s.id_hash, s.link_id, s.created, s.expires, s.last_seen, l.tag, l.name, l.discord_name
+    const row = await db.prepare(`SELECT s.id_hash, s.link_id, s.created, s.expires, s.last_seen, l.tag, l.name, l.discord_name, l.created AS linked_at
         FROM auth_sessions s JOIN discord_links l ON l.link_id = s.link_id WHERE s.id_hash = ?`).bind(id).first();
     if (!row) return null;
     if (row.expires <= now) {
@@ -465,8 +465,12 @@ async function sessionRow(req, env, now) {
     return row;
 }
 
-/** { tag, name, role } plus `roleUnconfirmed: true` when the live lookup failed. */
-const publicUser = (tag, name, cur) => ({ tag, name, role: cur.role, ...(cur.unconfirmed ? { roleUnconfirmed: true } : {}) });
+/**
+ * { tag, name, role, linkedAt } plus `roleUnconfirmed: true` when the live lookup failed.
+ * linkedAt (ms) is when this Discord account was linked to the player: new links wait
+ * before they can change anything, and only plan wars that start after it (plans.js).
+ */
+const publicUser = (tag, name, cur, linkedAt) => ({ tag, name, role: cur.role, linkedAt, ...(cur.unconfirmed ? { roleUnconfirmed: true } : {}) });
 
 /** { user, row } for the signed-in request, or null. */
 async function signedIn(req, env, now) {
@@ -476,11 +480,11 @@ async function signedIn(req, env, now) {
     if (cur.source !== 'roster' && cur.name && cur.name !== row.name) {
         await env.DB.prepare('UPDATE discord_links SET name = ? WHERE tag = ?').bind(cur.name, row.tag).run();
     }
-    return { user: publicUser(row.tag, cur.name || row.name, cur), row };
+    return { user: publicUser(row.tag, cur.name || row.name, cur, row.linked_at), row };
 }
 
 /**
- * { tag, name, role } for the signed-in user, or null. `role` is the CURRENT
+ * { tag, name, role, linkedAt } for the signed-in user, or null. `role` is the CURRENT
  * clan role (null if the player is no longer in the clan). When Clash of Clans
  * can't be reached, `roleUnconfirmed` is true and `role` is at most a
  * non-privileged role from a recent roster snapshot (never Leader/Co-Leader).
@@ -923,7 +927,7 @@ async function link(req, env, now) {
     return {
         status: 201,
         body: {
-            user: { tag, name: cur.name, role: cur.role },
+            user: { tag, name: cur.name, role: cur.role, linkedAt: now },
             discordUsername: ticket.discord_name,
             moved: !!previous && previous.discord_id !== ticket.discord_id,
             returnTo: safeReturn(ticket.return_to)

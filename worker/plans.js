@@ -9,6 +9,14 @@
  * Saves are optimistic: the client sends the updatedAt it loaded as
  * expectedUpdatedAt and gets 409 if someone else saved in between.
  *
+ * New accounts can't change anything at first: a Discord account linked to a
+ * player less than NEW_LINK_WAIT ago, or before the clan's last successful
+ * sync, gets 403 (so a clan takeover or a freshly promoted rogue Co-Leader
+ * can't rewrite plans the moment they sign up). And a war's plan can only be
+ * changed by accounts linked before that war's preparation day started, so a
+ * new account plans the NEXT war, never the one already running (this also
+ * applies to the default rules while a running war uses them).
+ *
  * Once a war ends its rules are frozen: a war without a saved plan gets a copy
  * of the default rules at that moment (frozen: true), so changing the defaults
  * later never rewrites past violation reports.
@@ -19,6 +27,8 @@ import { parseCocDate } from './coc.js';
 export const DEFAULT_RULES = { openHoursLeft: 8, cleanupSecondAttackOnly: true };
 const MAX_BODY = 16 * 1024;
 const MAX_TARGETS = 2;          // one enemy base per attack
+/** How long a newly linked account waits before it can change plans (and a sync must have run since). */
+export const NEW_LINK_WAIT = 60 * 60_000;
 
 export class HttpError extends Error {
     constructor(status, message) { super(message); this.status = status; }
@@ -131,6 +141,33 @@ export function validatePlan(body, war) {
 export const warHasEnded = (row, now = new Date()) =>
     row.state === 'warEnded' || (row.state !== 'preparation' && !!row.end_time && parseCocDate(row.end_time) <= now);
 
+/** When the war's preparation day started (falling back to battle day), or null. */
+const warStart = (war) => parseCocDate(war.preparationStartTime || war.startTime);
+
+/**
+ * Throws 403 while `user`'s account is new: linked less than NEW_LINK_WAIT ago,
+ * or no successful sync has finished since it was linked. A user without a link
+ * time is refused too (fails closed).
+ */
+export async function assertSettled(db, user, now = new Date()) {
+    const linked = user?.linkedAt;
+    if (!Number.isFinite(linked)) throw new HttpError(403, 'Can\'t tell when you signed up. Sign out and in again.');
+    const left = linked + NEW_LINK_WAIT - now.getTime();
+    if (left > 0) {
+        const mins = Math.ceil(left / 60_000);
+        throw new HttpError(403, `New sign-ups can make changes an hour after signing up, once the clan has synced: try again in ${mins} minute${mins === 1 ? '' : 's'}.`);
+    }
+    const synced = Date.parse((await getMeta(db, 'last_success')) || '');
+    if (!(synced > linked)) throw new HttpError(403, 'New sign-ups can make changes once the clan has synced since they signed up. Try again after the next hourly sync.');
+}
+
+/** True when `user` signed up before `war`'s preparation day started (only then may they plan it). */
+export const linkedBeforeWar = (user, war) => {
+    const start = warStart(war);
+    return !!start && Number.isFinite(user?.linkedAt) && user.linkedAt < start.getTime();
+};
+const tooNewForWar = () => new HttpError(403, 'This war started before you signed up, so you can\'t change its plan. You can plan the next war.');
+
 const conflict = () => new HttpError(409, 'Someone else saved this plan; reload to see their changes.');
 
 /** A timestamp later than `previous` (so two saves never share one). */
@@ -158,7 +195,10 @@ export async function putWarPlan(db, id, req, user, now = new Date()) {
     if (warHasEnded(row, now) && user?.role !== 'leader') {
         throw new HttpError(403, 'This war has ended, so only the Leader can change its plan.');
     }
-    const plan = validatePlan(body, JSON.parse(row.data));
+    await assertSettled(db, user, now);
+    const war = JSON.parse(row.data);
+    if (!linkedBeforeWar(user, war)) throw tooNewForWar();
+    const plan = validatePlan(body, war);
 
     const current = await db.prepare('SELECT updated_at FROM war_plans WHERE war_id = ?').bind(id).first();
     if ((current?.updated_at ?? null) !== expected) throw conflict();
@@ -204,6 +244,15 @@ export async function putDefaults(db, req, user, now = new Date()) {
     const body = await readJson(req);
     if (!isObj(body)) throw bad('Body must be { "rules": { ... } }.');
     const rules = validateRules(body.rules ?? {});
+    await assertSettled(db, user, now);
+    // The defaults are the rules of every running war without a saved plan, so
+    // they count as changing those wars.
+    const { results: running } = await db.prepare(`SELECT w.data FROM wars w
+        WHERE w.ours = 1 AND w.kind = 'regular' AND w.state != 'warEnded' AND (w.end_time IS NULL OR w.end_time > ?)
+          AND NOT EXISTS (SELECT 1 FROM war_plans p WHERE p.war_id = w.id)`).bind(cocTime(now)).all();
+    if (running.some(r => !linkedBeforeWar(user, JSON.parse(r.data)))) {
+        throw new HttpError(403, 'The current war uses the default rules and started before you signed up, so you can change them once it ends.');
+    }
     const old = await getDefaults(db);
     const defaults = { rules, updatedAt: nextTimestamp(now, old.updatedAt), updatedBy: user ? { tag: user.tag, name: user.name } : null };
     await db.batch([

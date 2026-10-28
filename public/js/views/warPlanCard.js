@@ -5,8 +5,11 @@
  * ended, only the Leader), and saves go to the Worker for the whole clan.
  */
 import { store, saveWarPlan, loadWarPlans, reloadWarPlan } from '../store.js';
-import { esc, warPhase, timeAgo, fmtDate } from '../util.js';
+import { esc, warPhase, timeAgo, fmtDate, parseCoc } from '../util.js';
 import { effectivePlan, baseOwners, mirrorOwners, moveSelected, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, byPos, MAX_TARGETS } from '../warPlan.js';
+
+/** New sign-ups wait this long before editing (matches NEW_LINK_WAIT in worker/plans.js). */
+const NEW_LINK_WAIT = 60 * 60_000;
 
 export function planCardHtml(war) {
     return `<section class="card" aria-labelledby="plan-h" data-plan-card>
@@ -53,7 +56,20 @@ export function mountPlanCard(root, war) {
     // Plans of ended wars: only the Leader may change them (the Worker enforces it too).
     const ended = () => ['ended', 'unconfirmed'].includes(warPhase(war));
     const role = () => store.session?.role;
-    const canEdit = () => role() === 'leader' || (role() === 'coLeader' && !ended());
+    const roleAllows = () => role() === 'leader' || (role() === 'coLeader' && !ended());
+    // New sign-ups wait an hour (and a sync) before editing, and only plan wars whose
+    // preparation day started after they signed up (the Worker enforces both).
+    const lockReason = () => {
+        const linked = store.session?.linkedAt;
+        if (!Number.isFinite(linked)) return 'Sign out and in again to edit war plans.';
+        const start = parseCoc(war.preparationStartTime || war.startTime);
+        if (!(start && linked < start.getTime())) return 'This war started before you signed up, so you can see its plan but not change it. You can plan the next war.';
+        const from = linked + NEW_LINK_WAIT;
+        if (Date.now() < from) return `New sign-ups can edit war plans an hour after signing up, once the clan has synced (from about ${new Date(from).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}). Reload then.`;
+        if (!(Date.parse(store.status?.lastSuccess || '') > linked)) return 'New sign-ups can edit war plans once the clan has synced since they signed up. Reload after the next hourly sync.';
+        return null;
+    };
+    const canEdit = () => roleAllows() && !lockReason();
     const savedNote = () => {
         const stored = store.warPlans.plans[war.id];
         if (!stored) return '<p class="note">No plan saved for this war yet: everyone attacks their mirror base and nobody is opted out.</p>';
@@ -262,6 +278,7 @@ export function mountPlanCard(root, war) {
                 </div>
             </details>`;
         $('[data-plan-signin]').textContent = editing ? `Editing as ${store.session.name}.`
+            : roleAllows() ? lockReason()
             : role() === 'coLeader' ? 'This war has ended, so only the Leader can change its plan.'
             : 'Only Leaders and Co-Leaders can edit war plans.';
         // Some but not all selected: show the top box as partly ticked.
