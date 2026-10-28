@@ -45,7 +45,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             </div>
         </div>
         <div class="stack">
-            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }], tab)}
+            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }], tab, { submenu: true })}
             <div id="cwlBody"></div>
         </div>`;
 

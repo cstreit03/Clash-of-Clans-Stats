@@ -52,7 +52,7 @@ export function render(root, { start }) {
                 ${kpi('Districts destroyed', num(raid.enemyDistrictsDestroyed))}
                 ${kpi('Gold per raider', players.length ? num(raid.capitalTotalLoot / players.length) : '—', 'average')}
             </div>
-            ${seg('tab', 'Raid view', [{ value: 'summary', label: 'Players' }, { value: 'attacks', label: 'Our raids' }, { value: 'defenses', label: 'Defenses' }], state.tab)}
+            ${seg('tab', 'Raid view', [{ value: 'summary', label: 'Players' }, { value: 'attacks', label: 'Our raids' }, { value: 'defenses', label: 'Defenses' }], state.tab, { submenu: true })}
             <section class="card"><div id="raidTable"></div></section>
         </div>`;
 

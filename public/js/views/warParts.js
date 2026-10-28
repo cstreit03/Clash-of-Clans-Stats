@@ -1,7 +1,7 @@
 /**
  * War building blocks shared by Overview, Wars and War detail.
  */
-import { esc, assetUrl, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult } from '../util.js';
+import { esc, assetUrl, parseCoc, warPhase, countdown, fmtDate, num, resultLabel, scoreResult, warResult, chance } from '../util.js';
 import { predictWar, prewarPrediction, predictionTimeline, yieldToPage } from '../predict.js';
 import { chart, cssVar } from '../charts.js';
 import { store } from '../store.js';
@@ -88,13 +88,15 @@ export function fillPredictions(root, { detailed = false } = {}) {
 
 const pc = (x) => `${Math.round(x * 100)}%`;
 const verdicts = { win: 'Likely win', loss: 'Likely loss', draw: 'Likely draw' };
+/** Shown when no remaining attack can change the result (predict.js decidedResult). */
+const decidedVerdicts = { win: 'Win secured', loss: 'Loss certain' };
 
 const CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const outcomes = [['win', 'pWin', 'w', 'Win', '--chart-good'], ['draw', 'pDraw', 'd', 'Draw', '--chart-neutral'], ['loss', 'pLoss', 'l', 'Loss', '--chart-bad']];
 
 /** Win/draw/loss bar; `result` outlines the segment that actually happened. */
 function probBar(p, { thin = false, result = null } = {}) {
-    const label = outcomes.map(([k, f, , name]) => `${name} ${pc(p[f])}`).join(', ') + (result ? `; result: ${resultLabel[result].toLowerCase()}` : '');
+    const label = outcomes.map(([k, f, , name]) => `${name} ${chance(p[f], p.decided)}`).join(', ') + (result ? `; result: ${resultLabel[result].toLowerCase()}` : '');
     return `<div class="prob-bar${thin ? ' thin' : ''}" role="img" aria-label="${label}">
             ${outcomes.map(([k, f, cls]) => p[f] > 0.005 ? `<span class="${cls}${k === result ? ' hit' : ''}" style="width:${p[f] * 100}%"></span>` : '').join('')}
         </div>`;
@@ -103,14 +105,14 @@ function probBar(p, { thin = false, result = null } = {}) {
 /** Legend under a bar; the actual result gets a check mark. */
 function probLegend(p, result = null) {
     return `<div class="prob-legend" aria-hidden="true">
-            ${outcomes.map(([k, f, , name, color]) => `<span class="${k === result ? 'hit' : ''}"><i style="background:var(${color})"></i>${name} <b>${pc(p[f])}</b>${k === result ? CHECK : ''}</span>`).join('')}
+            ${outcomes.map(([k, f, , name, color]) => `<span class="${k === result ? 'hit' : ''}"><i style="background:var(${color})"></i>${name} <b>${chance(p[f], p.decided)}</b>${k === result ? CHECK : ''}</span>`).join('')}
         </div>`;
 }
 
 /** "Likely draw  74%" on the left, optional badge on the right. */
 function probHead(p, right = '') {
     return `<div class="prob-head">
-            <p class="prob-title">${verdicts[p.outcome]} <span class="prob-pct">${pc(Math.max(p.pWin, p.pDraw, p.pLoss))}</span></p>
+            <p class="prob-title">${p.decided ? decidedVerdicts[p.decided] : verdicts[p.outcome]} <span class="prob-pct">${chance(Math.max(p.pWin, p.pDraw, p.pLoss), p.decided)}</span></p>
             ${right}
         </div>`;
 }
@@ -120,7 +122,7 @@ const stars = (a, b) => `<b>${a}–${b}</b>`;
 /** The pre-war chances under a live prediction, kept small. */
 function prewarLine(pre) {
     return `<div class="prewar">
-            <div class="prob-head"><p class="prob-label">Before battle</p><p class="prob-stats">${resultLabel[pre.outcome]} ${pc(Math.max(pre.pWin, pre.pDraw, pre.pLoss))} · projected ${stars(Math.round(pre.us.mean), Math.round(pre.them.mean))}</p></div>
+            <div class="prob-head"><p class="prob-label">Before battle</p><p class="prob-stats">${resultLabel[pre.outcome]} ${chance(Math.max(pre.pWin, pre.pDraw, pre.pLoss))} · projected ${stars(Math.round(pre.us.mean), Math.round(pre.them.mean))}</p></div>
             ${probBar(pre, { thin: true })}
         </div>`;
 }
@@ -161,7 +163,7 @@ function explainHtml(p, war) {
             <summary>How this is calculated</summary>
             <div class="stack" style="gap:10px">
                 <p class="note">Every remaining attack is simulated ${war.teamSize > 30 ? '1,200' : '2,000'} times. Each attack's stars depend on the attacker's skill, the Town Hall gap to the target and how often that side uses its attacks. Every run also draws each clan's form from its recent wars, so good and bad days (and perfect clears that end in draws) show up as often as they really happen. Stars already on the board are kept${phase === 'preparation' ? ' (none yet: it’s preparation day)' : ''}.</p>
-                <p class="note"><b>As the war goes on</b> the prediction updates from the attacks made so far: each clan's form is re-weighted by how well it explains them, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out${i.attackCurveWars ? ` (the pace comes from ${i.attackCurveWars} earlier war${i.attackCurveWars === 1 ? '' : 's'} recorded hour by hour)` : ''}.</p>
+                <p class="note"><b>As the war goes on</b> the prediction updates from the attacks made so far: each clan's form is re-weighted by how well it explains them, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out, unless the clan may be saving them for a late push (both are weighed by how well they fit the pace so far, and each simulation picks one, so a comeback by a clan that attacks at the last minute stays possible)${i.attackCurveWars ? ` (the pace comes from ${i.attackCurveWars} earlier war${i.attackCurveWars === 1 ? '' : 's'} recorded hour by hour)` : ''}.</p>
                 <div class="table-wrap"><table class="table">
                     <thead><tr><th scope="col"></th><th scope="col" class="num">Us</th><th scope="col" class="num">Opponent</th></tr></thead>
                     <tbody>
@@ -206,7 +208,7 @@ function drawTimeline(slot, war) {
         if (series.length < 2) { box.innerHTML = ''; return; }
         const timeOf = (t) => new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
         const first = series[0].p, last = series[series.length - 1].p;
-        const summary = `Win chance ${pc(first.pWin)} before battle, ${pc(last.pWin)} ${ended ? `after ${series[series.length - 1].k} attacks; result: ${resultLabel[ended].toLowerCase()}` : 'now'}.`;
+        const summary = `Win chance ${chance(first.pWin)} before battle, ${chance(last.pWin, last.decided)} ${ended ? `after ${series[series.length - 1].k} attacks; result: ${resultLabel[ended].toLowerCase()}` : 'now'}.`;
         box.innerHTML = `<div style="margin-top:14px">
                 <p class="card-title" style="font-size:14px">Chances through the war</p>
                 <p class="note">${war.timeline?.length ? 'Replayed attack by attack against the hourly snapshots.' : 'Replayed attack by attack; times are estimated (hourly snapshots are recorded from now on).'}</p>

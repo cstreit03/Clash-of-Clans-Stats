@@ -28,7 +28,7 @@ Regular wars (two attacks each) have a **war plan** on the war page, shared insi
 - tick who is **opted out**, which frees their base
 - change several members at once: tick them (the top box selects everyone who isn't opted out; Shift-click or the range picker selects a range), then **Move up/down by N** (each one's targets move N bases) or **Reset to mirror**. Anyone who'd land on a base held by someone not selected is left without one and named, so you can give them a target by hand. Two separate gaps take two moves (e.g. with #3 and #6 out: #4–#5 up 1, then #7 down up 2). Enemy bases nobody is attacking are listed in a table under the line-up
 
-The rules are fixed and always apply (there's nothing to set): your first attack goes on your own base; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
+The rules are fixed and always apply (there's nothing to set): your first attack goes on your own base; a base nobody is assigned to (opted out, or never given to anyone) is free for anyone at any time; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
 
 The card shows who saved the plan and when. If two people edit at once, the second save is refused ("Someone else saved this plan") and offers to load the latest version, so nobody overwrites a plan they haven't seen. Once a war has ended its plan is part of the record: only the **Leader** can still change it.
 
@@ -36,10 +36,12 @@ The card shows who saved the plan and when. If two people edit at once, the seco
 Every remaining attack is simulated 2,000 times (1,200 for wars bigger than 30 v 30):
 - **Attacker skill.** Our clan's level comes from its war log. Each member is then adjusted up or down from that level by their own tracked attacks, allowing for the Town Halls they hit. The opponent's level comes from **their public war log**, which the Worker fetches when a war starts. If their log is private, it comes from how our recent opponents performed against us (a private log hides losses, so a win count alone isn't used).
 - **Town Hall gap.** Attacking up is penalised and capped; attacking down helps a little.
-- **Attack usage.** How often each side actually uses its attacks.
+- **Attack usage.** How often each side actually uses its attacks. Each simulation draws one usage level and pace for each clan (a clan tends to push or not as a whole), so a late comeback isn't averaged away.
 - **Form.** Every run draws each clan's level from its recent wars, so good and bad days, perfect clears that end in draws, and upsets happen as often as they really do.
 
-**It adapts as the war goes on.** Each clan's form is re-weighted by how well it explains the attacks already made, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out. The Worker records how far the war has got every hour, so the model also learns when your wars' attacks usually happen.
+**It adapts as the war goes on.** Each clan's form is re-weighted by how well it explains the attacks already made, each attacker's skill moves toward how they're doing, and attacks not made yet count for less as battle day runs out. A clan behind the usual pace may be one that doesn't use its attacks, or one that attacks at the last minute; the model weighs both by how well they explain the attacks made so far (the opponent is assumed more likely to be a late attacker, since their habits are unknown).
+
+**100% only when it's settled.** The chances show 100% or 0% only once no remaining attack can change the result (the trailing clan can't catch up even by three-starring every open base with every attack left). Otherwise a near-certain result shows as >99% or <1%. The Worker records how far the war has got every hour, so the model also learns when your wars' attacks usually happen.
 
 **It learns across wars.** Before each prediction, the model replays its own pre-war predictions for up to 20 earlier tracked wars and compares them with the results. If it keeps over- or under-rating us, or a kind of opponent (public vs. private war log), it corrects for that, weighted toward recent wars and cautiously while there are only a few.
 
@@ -67,7 +69,7 @@ Pick a report, view it, export it to **Excel or PDF**:
 |---|---|
 | Member war performance | Attacks used/missed, usage %, stars, avg stars, 3-star rate, avg destruction, TH targeted, stars conceded. Filter by time range, war type, current/former members |
 | Clan war statistics | Record and win rate, star rate, wins/losses/draws by month, stars won per war, every war result |
-| War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out. Clan members only (signed in) |
+| War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base, free base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out. Clan members only (signed in) |
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
 | Donations | Donated, received, net and ratio for any snapshot date |
@@ -95,7 +97,7 @@ Each Clan Games (the 22nd to the 28th of every month, 08:00 UTC) gets a page wit
 The Clash of Clans API has no Clan Games endpoint, so points come from each player's **Games Champion** achievement, which counts every Clan Games point they have ever earned and only moves while the games run. Its value is read once in the 12 hours before the games start (the baseline), every 30 minutes while they run, and once more after they end; points are the latest value minus the baseline. Members first read after the start (joined during the games, or a deployment that began mid-games) are marked **Joined late**: points they earned before that reading are missing. Points earned for another clan during the same games count too, since the achievement can't tell them apart.
 
 ### <img src="demo-images/icons/mobile.svg" width="20" height="20" alt=""> Mobile, light/dark and accessibility
-- Bottom tab bar on phones, top navigation on desktop
+- Bottom tab bar on phones; on desktop a rail of square icon buttons down the left. Pages with several views (CWL, Raids, a war's line-up) switch between them with a sub-menu centred above the view
 - Light and dark themes: follows the device, with a toggle in the header
 - Built for keyboard and screen readers: skip link, landmarks, labelled controls and charts, sortable tables announced with `aria-sort`, visible focus, and reduced-motion support. Every page passes an automated WCAG 2.1 AA audit (axe-core) in both themes, at phone and desktop widths
 

@@ -5,9 +5,9 @@
 import { esc, icons } from './util.js';
 import { store, collectError } from './store.js';
 
-/** Segmented control. options: [{ value, label }] */
-export function seg(name, label, options, current) {
-    return `<div class="seg" role="group" aria-label="${esc(label)}" data-seg="${name}">${options.map(o =>
+/** Segmented control. options: [{ value, label }]; `submenu`: switches between a page's views (centred). */
+export function seg(name, label, options, current, { submenu = false } = {}) {
+    return `<div class="seg${submenu ? ' submenu' : ''}" role="group" aria-label="${esc(label)}" data-seg="${name}">${options.map(o =>
         `<button type="button" data-value="${esc(o.value)}" aria-pressed="${o.value === current}">${esc(o.label)}</button>`).join('')}</div>`;
 }
 

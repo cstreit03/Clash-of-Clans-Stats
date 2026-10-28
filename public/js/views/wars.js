@@ -3,7 +3,7 @@
  * CWL wars live on the CWL tab only.
  */
 import { store, members } from '../store.js';
-import { esc, debounce, fmtDate, parseCoc } from '../util.js';
+import { esc, debounce, fmtDate, parseCoc, chance } from '../util.js';
 import { seg, bindToggle, kpi, noDataMessage, mountPagedList, mountMultiSelect } from '../ui.js';
 import { warHistory, record } from '../stats.js';
 import { warHero, warRow, fillPredictions, startCountdowns, predictionRecord, resultBadge } from './warParts.js';
@@ -102,7 +102,6 @@ export function render(root) {
 /** Pre-war prediction vs. result for recent tracked wars, with an accuracy summary. */
 function fillTrackRecord(box) {
     if (!box) return;
-    const pc = (x) => `${Math.round(x * 100)}%`;
     predictionRecord(store.wars.filter(w => w.kind !== 'cwl'), { cancelled: () => !box.isConnected }).then(rows => {
         if (!rows || !box.isConnected) return;
         if (!rows.length) { box.innerHTML = '<p class="empty">No finished tracked wars yet.</p>'; return; }
@@ -115,7 +114,7 @@ function fillTrackRecord(box) {
             <div class="table-wrap"><table class="table">
                 <thead><tr><th scope="col">Date</th><th scope="col">Opponent</th><th scope="col" class="num">Win</th><th scope="col" class="num">Draw</th><th scope="col" class="num">Loss</th><th scope="col">Result</th></tr></thead>
                 <tbody>${rows.map(({ war, pre, result }) => {
-                    const cell = (k, p) => `<td class="num${pre.outcome === k ? ' strong' : ''}">${pc(p)}</td>`;
+                    const cell = (k, p) => `<td class="num${pre.outcome === k ? ' strong' : ''}">${chance(p)}</td>`;
                     return `<tr>
                         <td>${fmtDate(parseCoc(war.endTime))}</td>
                         <td class="name"><a class="player-link" href="#/wars/${encodeURIComponent(war.id)}">${esc(war.opponent.name)}</a></td>

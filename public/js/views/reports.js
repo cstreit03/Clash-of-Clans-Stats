@@ -231,7 +231,7 @@ const REPORTS = [
             const made = rows.filter(r => r.attack).length;
             body.querySelector('#wpKpis').innerHTML = [
                 kpi('On target', count('onTarget'), `of ${made} attack${made === 1 ? '' : 's'}`),
-                kpi('Allowed', count('open', 'cleanup'), `${count('open')} open base · ${count('cleanup')} clean-up`),
+                kpi('Allowed', count('open', 'free', 'cleanup'), `${count('open')} open · ${count('free')} free base · ${count('cleanup')} clean-up`),
                 kpi('Violations', count('violation'), count('optedOut') ? `plus ${count('optedOut')} by opted-out members` : 'attacks against the plan', count('violation') || count('optedOut') ? 'down' : ''),
                 kpi('Can’t tell', count('unclear'), untimed ? 'timing unknown or possibly early' : 'possibly early'),
                 kpi('Missed attacks', count('missed'), 'by members not opted out', count('missed') ? 'down' : '')

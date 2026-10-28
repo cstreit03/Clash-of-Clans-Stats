@@ -10,6 +10,7 @@
  *
  * Rules checked per attack (2 attacks per member):
  * - the first attack must be on your own base
+ * - a base with no assigned attacker (opted out, or never given to anyone) is free for anyone, any time
  * - anyone may hit a base its assigned attacker hasn't attacked once `openHoursLeft` or fewer hours are left
  * - an attack may clean up a base its assigned attacker already hit without three-starring it
  *   (second attacks only, when `cleanupSecondAttackOnly`)
@@ -183,6 +184,7 @@ export function attackWindow(war, order) {
 export const VERDICTS = {
     onTarget: { label: 'On target', tone: 'win' },
     open: { label: 'Allowed: open base', tone: 'prep' },
+    free: { label: 'Allowed: free base', tone: 'prep' },
     cleanup: { label: 'Allowed: clean-up', tone: 'prep' },
     violation: { label: 'Violation', tone: 'loss' },
     unclear: { label: "Can't tell", tone: 'warn' },
@@ -221,6 +223,7 @@ export function classifyWar(war, plan, { now = Date.now() } = {}) {
         const ownText = own.length ? `their own base (${own.map(t => `#${enemy.get(t)?.mapPosition}`).join(', ')})` : 'their own base (they had none in the plan)';
         if (out.has(m.tag)) return { verdict: 'optedOut', reason: 'Was opted out of this war but attacked anyway.' };
         if (ownerTag === m.tag) return { verdict: 'onTarget', reason: `${nth === 1 ? 'First attack' : 'Attack'} on their assigned base.` };
+        if (!ownerTag) return { verdict: 'free', reason: `Base #${base.mapPosition} had no assigned attacker in the plan, so it was free for anyone.` };
 
         const ownerHits = all.filter(x => x.attackerTag === ownerTag && x.defenderTag === a.defenderTag && x.order < a.order);
         if (ownerHits.length) {
@@ -231,7 +234,7 @@ export function classifyWar(war, plan, { now = Date.now() } = {}) {
         }
 
         // The base's assigned attacker hadn't hit it yet: only allowed once it is open to anyone.
-        const whose = owner ? `Base #${base.mapPosition} belonged to ${name(owner)}, who hadn't attacked it yet` : `Base #${base.mapPosition} had no assigned attacker in the plan`;
+        const whose = `Base #${base.mapPosition} belonged to ${name(owner)}, who hadn't attacked it yet`;
         const win = attackWindow(war, a.order);
         if (!win) return { verdict: 'unclear', reason: `Timing unknown: ${whose.charAt(0).toLowerCase()}${whose.slice(1)}, and it opens to anyone with ${rules.openHoursLeft} h left, but this war has no hourly snapshots to tell when the attack was made.` };
         const lo = hrs((end - win.to) / HOUR), hi = hrs((end - win.from) / HOUR);
@@ -265,7 +268,7 @@ export function classifyWar(war, plan, { now = Date.now() } = {}) {
         return {
             tag: m.tag, name: m.name, th: m.townhallLevel, pos: m.mapPosition, optedOut: out.has(m.tag),
             targets: (targets.get(m.tag) || []).map(t => enemy.get(t)?.mapPosition),
-            attacks: (m.attacks || []).length, onTarget: count('onTarget'), allowed: count('open', 'cleanup'),
+            attacks: (m.attacks || []).length, onTarget: count('onTarget'), allowed: count('open', 'free', 'cleanup'),
             violations: count('violation'), unclear: count('unclear'), missed: count('missed'), optedOutAttacks: count('optedOut')
         };
     });

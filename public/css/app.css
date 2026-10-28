@@ -47,6 +47,7 @@
     --radius-sm: 10px;
     --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
     --nav-h: 64px;
+    --rail-w: 68px;
     --font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
@@ -179,19 +180,24 @@ table { border-collapse: collapse; }
 .brand-sub { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
-.topnav { display: none; }
+.siderail { display: none; }
+/* Desktop: a rail of square buttons down the left, icon over a small label. */
 @media (min-width: 900px) {
-    .topnav { display: flex; gap: 2px; margin-left: 20px; }
-    .topnav a {
-        padding: 8px 12px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 600; white-space: nowrap;
-        color: var(--muted); transition: background 0.15s, color 0.15s;
+    body { padding-left: var(--rail-w); }
+    .siderail {
+        position: fixed; inset: 0 auto 0 0; z-index: 45; width: var(--rail-w);
+        display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; overflow-y: auto;
+        background: var(--surface); border-right: 1px solid var(--line);
     }
-    .topnav a:hover { color: var(--text); background: var(--surface-2); }
-    .topnav a[aria-current="page"] { color: var(--text); background: var(--surface-3); }
-}
-@media (min-width: 900px) and (max-width: 1199px) {
-    .topnav { margin-left: 12px; }
-    .topnav a { padding: 8px 8px; }
+    .siderail a {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+        padding: 12px 0; border-radius: 8px; text-decoration: none; color: var(--muted);
+        transition: background 0.15s, color 0.15s;
+    }
+    .siderail a svg { width: 18px; height: 18px; flex: none; }
+    .siderail a span { font-size: 9px; font-weight: 600; line-height: 1; letter-spacing: 0.05em; text-transform: uppercase; }
+    .siderail a:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+    .siderail a[aria-current="page"] { color: var(--accent); background: var(--accent-bg); }
 }
 
 .bottomnav {
@@ -290,6 +296,8 @@ a.card:hover { border-color: var(--line-strong); }
     scrollbar-width: none;
 }
 .seg::-webkit-scrollbar { display: none; }
+/* A page's sub-menu (switches between its views) sits centred above them. */
+.seg.submenu { display: flex; width: fit-content; margin-inline: auto; }
 .seg button {
     border: 0; background: transparent; padding: 0 14px; height: 34px; border-radius: 9px;
     font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; transition: background 0.15s, color 0.15s;
@@ -565,7 +573,8 @@ details.disclosure > div { padding-bottom: 14px; }
 .labels .badge img { width: 16px; height: 16px; }
 
 @media print {
-    .app-header, .bottomnav, .no-print { display: none !important; }
+    .app-header, .bottomnav, .siderail, .no-print { display: none !important; }
+    body { padding-left: 0; }
     body { background: #fff; padding: 0; }
     .card, .kpi { box-shadow: none; break-inside: avoid; }
 }

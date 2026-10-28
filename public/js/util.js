@@ -43,6 +43,15 @@ export const fmtSeason = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateStri
 
 export const num = (n, digits = 0) => n == null || Number.isNaN(n) ? '—' : Number(n).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const pct = (n, d, digits = 0) => d ? `${num(n / d * 100, digits)}%` : '—';
+/**
+ * A predicted chance as a percentage. Only a result no remaining attack can
+ * change (`decided`) is shown as 100% or 0%; anything else stays ">99%" / "<1%".
+ */
+export function chance(x, decided = false) {
+    if (!decided && x > 0.995) return '>99%';
+    if (!decided && x < 0.005) return '<1%';
+    return `${Math.round(x * 100)}%`;
+}
 export const signed = (n) => n > 0 ? `+${n}` : `${n}`;
 
 export function timeAgo(iso) {

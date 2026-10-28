@@ -92,8 +92,8 @@ export function render(root, { id }) {
             ${planApplies(war) ? planCardHtml(war) : ''}
             <section class="card" aria-labelledby="roster-h">
                 <div class="card-head"><h2 class="card-title" id="roster-h">Line-up</h2></div>
-                <div class="controls" style="margin-bottom:12px">
-                    ${seg('side', 'View', [{ value: 'us', label: 'Our attacks' }, { value: 'them', label: 'Their attacks' }, { value: 'matchup', label: 'Base matchups' }], state.side)}
+                ${seg('side', 'View', [{ value: 'us', label: 'Our attacks' }, { value: 'them', label: 'Their attacks' }, { value: 'matchup', label: 'Base matchups' }], state.side, { submenu: true })}
+                <div class="controls" style="margin:12px 0">
                     ${chips('filter', 'Filter members', [{ value: 'all', label: 'Everyone' }, { value: 'left', label: 'Attacks left' }, { value: 'noTriple', label: 'No three-star' }], state.filter)}
                     ${select('sort', 'Sort', [{ value: 'pos', label: 'Map position' }, { value: 'stars', label: 'Stars' }, { value: 'th', label: 'Town Hall' }], state.sort, { hideLabel: true })}
                     <label class="field" style="flex:1;min-width:160px"><span class="sr-only">Search players</span>

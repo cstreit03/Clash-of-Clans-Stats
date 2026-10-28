@@ -43,12 +43,10 @@ function route() {
 }
 
 function renderNav(section) {
-    const links = NAV.map(n => {
-        const current = n.path === section ? 'aria-current="page"' : '';
-        return { top: `<a href="#/${n.path}" ${current}>${n.label}</a>`, bottom: `<a href="#/${n.path}" ${current}>${n.icon}<span>${n.label}</span></a>` };
-    });
-    document.querySelector('.topnav').innerHTML = links.map(l => l.top).join('');
-    document.querySelector('.bottomnav').innerHTML = links.map(l => l.bottom).join('');
+    // Desktop: the side rail; phones: the bottom bar. Same links, icon over label.
+    const links = NAV.map(n => `<a href="#/${n.path}" ${n.path === section ? 'aria-current="page"' : ''}>${n.icon}<span>${n.label}</span></a>`).join('');
+    document.querySelector('.siderail').innerHTML = links;
+    document.querySelector('.bottomnav').innerHTML = links;
 }
 
 let cleanup = null;

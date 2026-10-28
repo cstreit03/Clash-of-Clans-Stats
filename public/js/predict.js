@@ -30,7 +30,9 @@ import { ourWarLogSummary } from './stats.js';
 const PRIOR_SKILL = 2.2;      // league-average expected stars vs. an equal TH
 const SHRINK = 5;             // pseudo-attacks pulling a member toward their clan average
 const USAGE_SHRINK = 4;
-const USAGE_EVIDENCE = 0.5;   // share of a side's attack slots backing its usual usage once battle day starts
+// Prior chance a clan does most of its attacking at the last minute (ours: we
+// know our own timing better; the opponent's habits are unknown).
+const OUR_LATE = 0.15, THEIR_LATE = 0.35;
 const CALIBRATION_SHRINK = 3; // pseudo-wars pulling learned corrections toward zero
 const CALIBRATION_WARS = 20;
 const FORM_BANDWIDTH = 0.12;
@@ -92,7 +94,8 @@ function sampleDestruction(stars, r) {
 /**
  * Simulates one side attacking the other's bases.
  * attackers: [{ skill, th, usage, remaining, pos }]; defenders: [{ th, best, bestDest }]
- * Returns per-simulation callback that writes total stars and destruction.
+ * Returns a per-simulation function (r, use?) -> [stars, destruction]; `use`
+ * optionally replaces each attacker's usage for that simulation.
  */
 function makeSide(attackers, defenders) {
     const A = attackers.length, D = defenders.length;
@@ -113,12 +116,12 @@ function makeSide(attackers, defenders) {
     const order = attackers.map((x, i) => i).sort((i, j) => attackers[j].pos - attackers[i].pos);
 
     const best = new Int8Array(D), dest = new Float64Array(D);
-    return (r) => {
+    return (r, use = null) => {
         for (let t = 0; t < D; t++) { best[t] = defenders[t].best; dest[t] = defenders[t].bestDest; }
         for (let round = 0; round < 2; round++) {
             for (const a of order) {
                 if (attackers[a].remaining <= round) continue;
-                if (r() > attackers[a].usage) continue;
+                if (r() > (use ? use[a] : attackers[a].usage)) continue;
                 // Greedy target choice with a little noise for imperfect coordination.
                 let bestT = -1, bestG = -1;
                 for (let t = 0; t < D; t++) {
@@ -243,6 +246,75 @@ function attackCurve(wars) {
     };
     fn.wars = n;
     return fn;
+}
+
+/**
+ * A clan can be behind the usual pace because it won't use its attacks, or
+ * because it attacks late. Pace scenarios cover both: eventual usage U (a grid
+ * around the clan's usual rate) times a timing curve (the learned one, or a
+ * last-minute one), each weighted by how well it explains the attacks made so
+ * far. Every simulation draws one scenario per clan, so a whole clan pushing
+ * at the end (or not showing up) happens as often as the evidence allows,
+ * instead of each attack being an independent coin flip.
+ */
+const LATE_CURVE = (tau) => tau ** 3;
+const PACE_U = Array.from({ length: 10 }, (_, i) => 0.1 + i * 0.1);
+const PACE_SPREAD = 0.15;     // spread of a clan's usage around its usual rate, war to war
+
+function paceScenarios(list, usual, apm, gLearned, gLate, pLate) {
+    const n = list.length, slots = n * apm;
+    const made = list.reduce((s, m) => s + (m.attacks || []).length, 0);
+    const mean = n ? list.reduce((s, m) => s + usual(m), 0) / n : 0.9;
+    // Members attack in pairs, so the evidence counts members, not attack slots.
+    const k = made / apm;
+    const out = [];
+    for (const [g, pc] of [[gLearned, 1 - pLate], [gLate, pLate]]) {
+        for (const U of PACE_U) {
+            const z = (U - mean) / PACE_SPREAD;
+            const q = Math.min(0.999, Math.max(1e-3, U * g));
+            const logw = Math.log(pc) - 0.5 * z * z + (n ? k * Math.log(q) + (n - k) * Math.log(1 - q) : 0);
+            out.push({ logw, U, g });
+        }
+    }
+    const max = Math.max(...out.map(o => o.logw));
+    const total = out.reduce((s, o) => s + Math.exp(o.logw - max), 0);
+    const scenarios = out.map(o => {
+        const use = Float64Array.from(list, m => {
+            const u = Math.min(0.98, usual(m) / (mean || 1) * o.U);
+            return u * (1 - o.g) / Math.max(1e-9, 1 - u * o.g);
+        });
+        return { w: Math.exp(o.logw - max) / total, use };
+    }).filter(sc => sc.w > 1e-5);
+    const wsum = scenarios.reduce((s, sc) => s + sc.w, 0);
+    scenarios.forEach(sc => { sc.w /= wsum; });
+    const slot = list.map((m, i) => scenarios.reduce((s, sc) => s + sc.w * sc.use[i], 0));
+    const remaining = list.reduce((s, m, i) => s + (apm - (m.attacks || []).length) * slot[i], 0);
+    let c = 0;
+    const cdf = scenarios.map(sc => c += sc.w);
+    return {
+        expected: slots ? Math.min(1, (made + remaining) / slots) : mean,
+        slot: (i) => slot[i],
+        draw: (u) => { let i = 0; while (i < cdf.length - 1 && u > cdf[i]) i++; return scenarios[i].use; }
+    };
+}
+
+/**
+ * 'win' or 'loss' when no remaining attacks can change the result: even if
+ * every attack left three-starred the best base still open, the trailing side
+ * can't reach the leader's stars. Otherwise null.
+ */
+export function decidedResult(war) {
+    const apm = war.attacksPerMember || 2;
+    const maxGain = (attackers, bases) => {
+        const left = attackers.reduce((s, m) => s + Math.max(0, apm - (m.attacks || []).length), 0);
+        const gains = bases.map(b => 3 - (b.bestOpponentAttack?.stars ?? 0)).sort((a, b) => b - a);
+        return gains.slice(0, left).reduce((s, x) => s + x, 0);
+    };
+    const us = war.clan.members || [], them = war.opponent.members || [];
+    const ours = war.clan.stars || 0, theirs = war.opponent.stars || 0;
+    if (ours > theirs + maxGain(them, us)) return 'win';
+    if (theirs > ours + maxGain(us, them)) return 'loss';
+    return null;
 }
 
 function interpolate(pts, x) {
@@ -443,36 +515,22 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
     const ourForm = formPosterior(ourPrior, ourMembers.flatMap(m => inWar.get(m.tag)), (o, L) => clampSkill(L + ours.relative(o.tag)));
     const theirForm = formPosterior(theirPrior, theirMembers.flatMap(m => inWar.get(m.tag)), (o, L) => L);
 
-    // Usage: the chance an attack not made yet still gets made. Early on it is
-    // the side's usual rate; as battle day runs out it falls toward zero, and a
-    // side attacking slower or faster than usual is rated accordingly.
+    // Usage: the chance an attack not made yet still gets made, per pace
+    // scenario (see paceScenarios). Before battle it is the side's usual rate;
+    // as battle day runs out it falls, unless the clan may be a late attacker.
     const start = parseCoc(war.startTime).getTime(), end = parseCoc(war.endTime).getTime();
     const tau = phase === 'inWar' ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 0;
     const curve = attackCurve(prior);
-    const g = curve(tau);
-    const usageFor = (list, usual) => {
-        const slots = list.length * apm, made = list.reduce((s, m) => s + (m.attacks || []).length, 0);
-        const expected = list.reduce((s, m) => s + usual(m), 0) / (list.length || 1);
-        const rate = Math.max(made / (slots || 1), Math.min(1, (made + expected * USAGE_EVIDENCE * slots) / (g * slots + USAGE_EVIDENCE * slots)));
-        const scale = expected ? rate / expected : 1;
-        return {
-            expected: rate,
-            slot(m) {
-                const u = Math.min(0.97, usual(m) * scale);
-                return u * (1 - g) / Math.max(1e-9, 1 - u * g);
-            }
-        };
-    };
-    const ourUse = usageFor(ourMembers, m => ours.usage(m.tag));
-    const theirUse = usageFor(theirMembers, () => oppClan.usage);
+    const ourUse = paceScenarios(ourMembers, m => ours.usage(m.tag), apm, curve(tau), LATE_CURVE(tau), OUR_LATE);
+    const theirUse = paceScenarios(theirMembers, () => oppClan.usage, apm, curve(tau), LATE_CURVE(tau), THEIR_LATE);
 
-    const ourAttackersFor = (L) => ourMembers.map(m => ({
+    const ourAttackersFor = (L) => ourMembers.map((m, i) => ({
         skill: refine(clampSkill(L + ours.relative(m.tag)), m.tag), th: m.townhallLevel,
-        usage: ourUse.slot(m), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
+        usage: ourUse.slot(i), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
     }));
-    const theirAttackersFor = (L) => theirMembers.map(m => ({
+    const theirAttackersFor = (L) => theirMembers.map((m, i) => ({
         skill: refine(L, m.tag), th: m.townhallLevel,
-        usage: theirUse.slot(m), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
+        usage: theirUse.slot(i), remaining: apm - (m.attacks || []).length, pos: m.mapPosition
     }));
 
     // A base's best result so far is stored on the defender as bestOpponentAttack.
@@ -498,8 +556,8 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
     const usStars = [], themStars = [];
     let usDest = 0, themDest = 0;
     for (let i = 0; i < sims; i++) {
-        const [s1, d1] = side('us', pick(ourCdf, r()))(r);
-        const [s2, d2] = side('them', pick(theirCdf, r()))(r);
+        const [s1, d1] = side('us', pick(ourCdf, r()))(r, ourUse.draw(r()));
+        const [s2, d2] = side('them', pick(theirCdf, r()))(r, theirUse.draw(r()));
         usStars.push(s1); themStars.push(s2); usDest += d1; themDest += d2;
         if (s1 > s2 || (s1 === s2 && d1 - d2 > 0.005)) win++;
         else if (s1 === s2 && Math.abs(d1 - d2) <= 0.005) draw++;
@@ -509,14 +567,17 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
         const s = [...arr].sort((a, b) => a - b);
         return { mean: arr.reduce((a, b) => a + b, 0) / arr.length, lo: s[Math.floor(s.length * 0.1)], hi: s[Math.floor(s.length * 0.9)] };
     };
-    const pWin = win / sims, pDraw = draw / sims, pLoss = 1 - pWin - pDraw;
+    let pWin = win / sims, pDraw = draw / sims, pLoss = 1 - pWin - pDraw;
+    // Only a result no remaining attack can change is certain (see decidedResult).
+    const decided = decidedResult(war);
+    if (decided) [pWin, pDraw, pLoss] = decided === 'win' ? [1, 0, 0] : [0, 0, 1];
     const outcome = pWin >= pLoss && pWin >= pDraw ? 'win' : pLoss >= pDraw ? 'loss' : 'draw';
 
     const avg = (list, k) => list.reduce((s, x) => s + x[k], 0) / (list.length || 1);
     const madeBy = (list) => list.reduce((s, m) => s + (m.attacks || []).length, 0);
     const toCome = (list) => list.reduce((s, x) => s + x.remaining * x.usage, 0);
     return {
-        pWin, pDraw, pLoss, outcome,
+        pWin, pDraw, pLoss, outcome, decided,
         us: { ...stat(usStars), dest: usDest / sims },
         them: { ...stat(themStars), dest: themDest / sims },
         maxStars: war.teamSize * 3,
