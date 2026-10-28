@@ -175,23 +175,28 @@ table { border-collapse: collapse; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; text-decoration: none; }
 .brand img { width: 36px; height: 36px; flex: none; }
 .brand-name { font-weight: 800; font-size: 18px; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.brand-sub { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.brand > span { min-width: 0; }
+.brand-sub { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
 .topnav { display: none; }
 @media (min-width: 900px) {
     .topnav { display: flex; gap: 2px; margin-left: 20px; }
     .topnav a {
-        padding: 8px 12px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 600;
+        padding: 8px 12px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 600; white-space: nowrap;
         color: var(--muted); transition: background 0.15s, color 0.15s;
     }
     .topnav a:hover { color: var(--text); background: var(--surface-2); }
     .topnav a[aria-current="page"] { color: var(--text); background: var(--surface-3); }
 }
+@media (min-width: 900px) and (max-width: 1199px) {
+    .topnav { margin-left: 12px; }
+    .topnav a { padding: 8px 8px; }
+}
 
 .bottomnav {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
-    display: grid; grid-template-columns: repeat(6, 1fr);
+    display: grid; grid-template-columns: repeat(7, 1fr);
     background: color-mix(in srgb, var(--surface) 94%, transparent);
     backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
     border-top: 1px solid var(--line);
@@ -208,7 +213,7 @@ table { border-collapse: collapse; }
 .status-pill {
     display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px;
     border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
-    font-size: 13px; font-weight: 500; color: var(--text-2);
+    font-size: 13px; font-weight: 500; color: var(--text-2); white-space: nowrap;
 }
 .status-pill:hover { border-color: var(--line-strong); }
 .status-pill svg { width: 15px; height: 15px; display: block; }
@@ -520,6 +525,18 @@ a.card:hover .report-tile h3 { color: var(--accent); }
 
 .bar-track { background: var(--surface-3); border-radius: 4px; height: 8px; overflow: hidden; min-width: 60px; }
 .bar-fill { height: 100%; border-radius: 4px; background: var(--series-1); }
+
+/* Clan Games */
+.tiers { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 760px) { .tiers { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.tiers li { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.tiers .bar-track { min-width: 0; margin-bottom: 2px; }
+.tiers .tier-name { font-weight: 600; }
+.tiers li.reached { color: var(--text); }
+.tiers li.reached .bar-fill { background: var(--accent); }
+.games-pts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.games-pts .bar-track { width: 80px; flex: none; }
+.games-pts b { min-width: 44px; }
 
 .weights { display: grid; gap: 10px 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .weights label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--text-2); }

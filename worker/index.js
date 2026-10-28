@@ -9,6 +9,7 @@ import { ensureSchema } from './schema.js';
 import { setMeta, tryLease } from './store.js';
 import * as api from './api.js';
 import * as plans from './plans.js';
+import { refreshGames, getClanGames } from './games.js';
 import { requireRole, handleAuth, cleanupAuth } from './auth.js';
 
 /** Public data: browsers revalidate after a minute; the edge cache keeps it until the next collection. */
@@ -80,6 +81,7 @@ function publicRoute(path, url, db) {
         case 'raids': return { key: '', load: () => api.getRaids(db) };
         case 'cwl': return { key: '', load: () => api.getCwl(db) };
         case 'history': return { key: '', load: () => api.getHistory(db) };
+        case 'clan-games': return { key: '', load: () => getClanGames(db) };
         case 'donations': return { key: `from=${api.donationsSince(q('from'))}`, load: () => api.getDonations(db, q('from')) };
     }
     if (path.startsWith('players/')) {
@@ -123,7 +125,9 @@ async function handleApi(req, env, url, ctx, meta) {
     if (path === 'status') return json(await api.getStatus(db));
     const route = publicRoute(path, url, db);
     if (!route) return json({ error: 'not found' }, 404);
-    const version = meta.data_version || meta.last_success || 'none';
+    let version = meta.data_version || meta.last_success || 'none';
+    // Clan Games readings land between collections (see games.js).
+    if (path === 'clan-games') version += `|${meta.games_version || ''}`;
     return cachedPublic(url, path, route, String(version), ctx);
 }
 
@@ -153,7 +157,7 @@ async function handlePlans(req, env, path) {
 
 /** The meta values every API request needs, in one query. */
 async function readMeta(db) {
-    const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('last_success', 'data_version')").all();
+    const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('last_success', 'data_version', 'games_version')").all();
     return Object.fromEntries(results.map(r => [r.key, JSON.parse(r.value)]));
 }
 
@@ -195,7 +199,8 @@ export default {
     },
 
     // Fires every 5 minutes: the full collection (and auth cleanup) on the hour,
-    // otherwise a war-only refresh when a war is near a deadline, else nothing.
+    // otherwise a war-only refresh when a war is near a deadline, and, around
+    // Clan Games, a batch of members' achievement readings (games.js).
     async scheduled(event, env, ctx) {
         ctx.waitUntil(ensureSchema(env.DB).then(async () => {
             const at = new Date(event.scheduledTime);
@@ -204,6 +209,10 @@ export default {
             const r = onTheHour ? await collect(env)
                 : await warDeadlineSoon(env.DB, at) ? await collect(env, { warOnly: true }) : null;
             if (r) console.log('collect', r.skipped || JSON.stringify(r.steps));
+            if (!onTheHour) {
+                const g = await refreshGames(env, at).catch(e => `error: ${e?.message}`);
+                if (g) console.log('clan games', g);
+            }
         }).catch(e => console.error('scheduled', e?.message)));
     }
 };

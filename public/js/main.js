@@ -12,6 +12,7 @@ import * as wars from './views/wars.js';
 import * as war from './views/war.js';
 import * as cwl from './views/cwl.js';
 import * as raids from './views/raids.js';
+import * as games from './views/games.js';
 import * as reports from './views/reports.js';
 import * as account from './views/account.js';
 
@@ -21,6 +22,7 @@ const NAV = [
     { path: 'wars', label: 'Wars', icon: icons.wars },
     { path: 'cwl', label: 'CWL', icon: icons.cwl },
     { path: 'raids', label: 'Raids', icon: icons.raids },
+    { path: 'games', label: 'Games', icon: icons.games },
     { path: 'reports', label: 'Reports', icon: icons.reports }
 ];
 
@@ -33,6 +35,7 @@ function route() {
         case 'wars': return a ? { view: war, section: a.startsWith('cwl_') ? 'cwl' : section, params: { id: a } } : { view: wars, section };
         case 'cwl': return { view: cwl, section, params: { season: a, tab: b } };
         case 'raids': return { view: raids, section, params: { start: a } };
+        case 'games': return { view: games, section, params: { season: a } };
         case 'reports': return { view: reports, section, params: { id: a, arg: b } };
         case 'account': return { view: account, section, params: { mode: a, arg: b } };
         default: return { view: overview, section: '' };

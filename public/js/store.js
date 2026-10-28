@@ -15,6 +15,7 @@ export const store = {
     raids: [],         // newest first
     cwl: [],           // seasons, newest first; each season's `wars` = our CWL wars (from /api/wars) + the other clans' (scores only)
     history: null,     // { clanDaily, events, joinedAt, warlog, trackingSince }
+    games: null,       // Clan Games: { schedule: { season, start, end }, seasons: [{ season, start, end, players }] }, newest first
     status: null,
     memberDates: [],
     // War plans are private to signed-in clan members (loaded after the session).
@@ -101,8 +102,8 @@ function joinCwl() {
 }
 
 export async function loadAll() {
-    const keys = ['clan', 'wars', 'raids', 'cwl', 'history', 'status', 'memberDates'];
-    const paths = ['api/clan', 'api/wars', 'api/raids', 'api/cwl', 'api/history', 'api/status', 'api/members/dates'];
+    const keys = ['clan', 'wars', 'raids', 'cwl', 'history', 'status', 'memberDates', 'games'];
+    const paths = ['api/clan', 'api/wars', 'api/raids', 'api/cwl', 'api/history', 'api/status', 'api/members/dates', 'api/clan-games'];
     // War plans need the session, so they load once it is known (in parallel with the rest).
     const sessionReq = loadSession().then(async (user) => {
         store.session = user;
