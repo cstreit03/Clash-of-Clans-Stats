@@ -92,9 +92,9 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 ![Raids](demo-images/raids.png)
 
 ### Clan Games
-Each Clan Games (the 22nd to the 28th of every month, 08:00 UTC) gets a page with every member's points, the clan total against the six reward tiers, who maxed out and who hasn't started, with Excel and PDF export. Past games stay selectable.
+Each Clan Games gets a page with every member's points, the clan total against the six reward tiers, who maxed out and who hasn't started, with Excel and PDF export. Past games stay selectable.
 
-The Clash of Clans API has no Clan Games endpoint, so points come from each player's **Games Champion** achievement, which counts every Clan Games point they have ever earned and only moves while the games run. Its value is read once in the 12 hours before the games start (the baseline), every 30 minutes while they run, and once more after they end; points are the latest value minus the baseline. Members first read after the start (joined during the games, or a deployment that began mid-games) are marked **Joined late**: points they earned before that reading are missing. Points earned for another clan during the same games count too, since the achievement can't tell them apart.
+The Clash of Clans API has no Clan Games endpoint (and no schedule), so points come from each player's **Games Champion** achievement, which counts every Clan Games point they have ever earned and only moves while Clan Games run. Every member is read every 6 hours, all month. The first time anyone's value rises, the games have started: each member's last reading from before then is their baseline, and members are read every 30 minutes. Once nobody's value has changed for 36 hours, the games are over. Points are the latest value minus the baseline, so no dates are assumed and points earned before the start was noticed still count. Members with no reading from before the start (joined during the games, or a deployment that began mid-games) are marked **Joined late**: points they earned before their first reading are missing. Points earned for another clan during the same games count too, since the achievement can't tell them apart.
 
 ### <img src="demo-images/icons/mobile.svg" width="20" height="20" alt=""> Mobile, light/dark and accessibility
 - Bottom tab bar on phones; on desktop a rail of square icon buttons down the left. Pages with several views (CWL, Raids, a war's line-up) switch between them with a sub-menu centred above the view
@@ -136,7 +136,7 @@ Each hourly run stores:
 
 **Around war deadlines** the cron runs every 5 minutes. On the hour it does the full collection above; the other runs check the database (no API calls) and only refresh our wars when one is in its last 30 minutes, the 15 minutes after it ends, or the 10 minutes before its bases open to anyone under the war plan's hours-left rule. The API only shows a finished war until the clan starts its next search, so this is what captures the final attacks. CWL wars and raid weekends stay available after they end, so they don't need it.
 
-**Around Clan Games** the 5-minute runs (not the hourly one, which already uses most of the Worker's 50 outgoing requests per run) also read up to 20 members' player profiles each, oldest reading first, so the whole roster is read every 30 minutes. Each reading is one row per member per season; nothing is fetched outside the 12 hours before to 2 hours after the games.
+**Clan Games readings** happen in the 5-minute runs, not the hourly one (which already uses most of the Worker's 50 outgoing requests per run): each reads up to 20 members whose reading is due (every 6 hours, or every 30 minutes while Clan Games run), oldest first. That's about 200 player lookups a day, and one row per member per Clan Games.
 
 The API gives each attack an order but no time, so the hourly runs during battle day also record how many attacks had been made by then. The violations report uses this to tell whether an attack came before or after a base opened to anyone; when the hour can't settle it (or a war was tracked before this was recorded) the attack shows as **can't tell** rather than a guess.
 
@@ -293,7 +293,7 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `GET /api/history` | Daily clan counters, joins/leaves, join dates, war log (built by each collection) |
 | `GET /api/players/:tag` | One member's daily history |
 | `GET /api/donations?from=YYYY-MM-DD` | Every member's daily donated/received counters from that day on. At most the last 400 days: an earlier or missing `from` is moved up, and the response's `from` says which day it starts on |
-| `GET /api/clan-games` | `{ schedule: { season, start, end }, seasons: [{ season, start, end, players: [{ tag, name, townHall, startValue, startAt, value, valueAt, inClan }] }] }`: the current or next Clan Games and the last 12 tracked, newest first. Points are `value - startValue` |
+| `GET /api/clan-games` | `{ seasons: [{ season, start, end, lastChange, players: [{ tag, name, townHall, startValue, startAt, value, valueAt, inClan }] }] }`: the last 12 Clan Games, newest first. `start` is when the first points were seen, `end` (null while they run) when the last ones were. Points are `value - startValue` |
 | `GET /api/status` | The last collection: start/finish times and each step's `ok` or `error: <short reason>` |
 | `GET /api/war-plans` | All saved war plans by war id, plus the clan's default rules. Signed-in clan members only (`401` signed out, `403` not in the clan) |
 | `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules. Signed-in clan members only |

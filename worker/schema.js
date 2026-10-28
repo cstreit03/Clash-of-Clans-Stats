@@ -14,8 +14,12 @@ const STATEMENTS = [
     `CREATE INDEX IF NOT EXISTS member_daily_tag ON member_daily (tag, date)`,
     `CREATE TABLE IF NOT EXISTS meta ( key TEXT PRIMARY KEY, value TEXT )`,
     // War plans, keyed by war id (data: { strategy, optedOut, assignments, rules, updatedAt }).
-    // Clan Games (worker/games.js): each member's Games Champion achievement per season (YYYY-MM): the
-    // baseline (start_value, read at start_at) and the latest reading. Points = value - start_value.
+    // Clan Games (worker/games.js): each member's Games Champion achievement per season (YYYY-MM, the month it
+    // started): the baseline (start_value, read at start_at) and the latest reading. Points = value - start_value.
+    // Every member's latest Games Champion reading (read all month: it is the baseline when a season starts).
+    `CREATE TABLE IF NOT EXISTS games_players ( tag TEXT PRIMARY KEY, name TEXT, town_hall INTEGER, value INTEGER NOT NULL, value_at TEXT NOT NULL )`,
+    // Seasons detected from rising achievement values: started_at = first rise seen; ended_at set after 36 h without a change.
+    `CREATE TABLE IF NOT EXISTS clan_games_seasons ( season TEXT PRIMARY KEY, started_at TEXT NOT NULL, last_change_at TEXT NOT NULL, ended_at TEXT )`,
     `CREATE TABLE IF NOT EXISTS clan_games ( season TEXT NOT NULL, tag TEXT NOT NULL, name TEXT, town_hall INTEGER, start_value INTEGER NOT NULL, start_at TEXT NOT NULL, value INTEGER NOT NULL, value_at TEXT NOT NULL, PRIMARY KEY (season, tag) )`,
     `CREATE TABLE IF NOT EXISTS war_plans ( war_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL )`,
     // Accounts (worker/auth.js): Sign in with Discord. Times are epoch milliseconds; tokens are stored as SHA-256 hex only.

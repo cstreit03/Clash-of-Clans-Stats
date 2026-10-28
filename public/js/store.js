@@ -15,7 +15,7 @@ export const store = {
     raids: [],         // newest first
     cwl: [],           // seasons, newest first; each season's `wars` = our CWL wars (from /api/wars) + the other clans' (scores only)
     history: null,     // { clanDaily, events, joinedAt, warlog, trackingSince }
-    games: null,       // Clan Games: { schedule: { season, start, end }, seasons: [{ season, start, end, players }] }, newest first
+    games: null,       // Clan Games: { seasons: [{ season, start, end, lastChange, players }] }, newest first
     status: null,
     memberDates: [],
     // War plans are private to signed-in clan members (loaded after the session).

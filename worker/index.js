@@ -199,8 +199,8 @@ export default {
     },
 
     // Fires every 5 minutes: the full collection (and auth cleanup) on the hour,
-    // otherwise a war-only refresh when a war is near a deadline, and, around
-    // Clan Games, a batch of members' achievement readings (games.js).
+    // otherwise a war-only refresh when a war is near a deadline, plus a batch
+    // of members' Clan Games achievement readings when any are due (games.js).
     async scheduled(event, env, ctx) {
         ctx.waitUntil(ensureSchema(env.DB).then(async () => {
             const at = new Date(event.scheduledTime);

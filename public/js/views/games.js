@@ -1,7 +1,8 @@
 /**
  * Clan Games: each member's points per season, read from their Games Champion
- * achievement (a baseline before the games start, then every 30 minutes; see
- * worker/games.js). Route: #/games or #/games/<YYYY-MM>
+ * achievement. Seasons are detected, not scheduled: one starts when anyone's
+ * value rises and ends after 36 h without a change (see worker/games.js).
+ * Route: #/games or #/games/<YYYY-MM>
  */
 import { store } from '../store.js';
 import { esc, num, thImg, fmtSeason, timeAgo } from '../util.js';
@@ -15,17 +16,7 @@ export const TIERS = [3000, 7500, 12000, 18000, 30000, 50000];
 
 const fmtTime = (iso) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** "2d 5h" / "5h 12m" / "12m" until `ms` from now. */
-function until(ms) {
-    const m = Math.max(0, Math.round((ms - Date.now()) / 60000));
-    const d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60);
-    return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
-}
-
-export function phase(season, now = Date.now()) {
-    if (now < Date.parse(season.start)) return 'upcoming';
-    return now < Date.parse(season.end) ? 'live' : 'ended';
-}
+export const isLive = (season) => !season.end;
 
 /** One table row per player read in `season`. */
 export function playerRows(season) {
@@ -33,23 +24,22 @@ export function playerRows(season) {
     return season.players.map(p => ({
         ...p,
         points: Math.max(0, p.value - p.startValue),
-        // First read after the games had started: points from before that aren't counted.
-        late: Date.parse(p.startAt) > start
+        // No reading from before the games started: points from before the first one aren't counted.
+        late: Date.parse(p.startAt) >= start
     }));
 }
 
-function statusBadges(r, ph) {
+function statusBadges(r, live) {
     const out = [];
     if (r.points >= MAX_POINTS) out.push('<span class="badge gold">Maxed</span>');
-    else if (ph === 'upcoming') out.push('<span class="badge prep">Ready</span>');
-    else if (r.points === 0) out.push(ph === 'live' ? '<span class="badge draw">Not started</span>' : '<span class="badge loss">No points</span>');
+    else if (r.points === 0) out.push(live ? '<span class="badge draw">Not started</span>' : '<span class="badge loss">No points</span>');
     if (r.late) out.push('<span class="badge warn" title="First read after the games started: points earned before then are not counted">Joined late</span>');
     if (!r.inClan) out.push('<span class="badge draw">Left clan</span>');
     return out.join(' ');
 }
 
-const statusText = (r, ph) => [
-    r.points >= MAX_POINTS ? 'Maxed' : ph === 'upcoming' ? 'Ready' : r.points === 0 ? (ph === 'live' ? 'Not started' : 'No points') : '',
+const statusText = (r, live) => [
+    r.points >= MAX_POINTS ? 'Maxed' : r.points === 0 ? (live ? 'Not started' : 'No points') : '',
     r.late ? 'Joined late' : '', !r.inClan ? 'Left clan' : ''
 ].filter(Boolean).join(', ');
 
@@ -71,30 +61,28 @@ function tiersHtml(total) {
 
 export function render(root, { season: wanted }) {
     if (!store.clan) { root.innerHTML = `<h1 class="sr-only">Clan Games</h1>${noDataMessage()}`; return; }
-    const data = store.games || { schedule: null, seasons: [] };
-    const next = data.schedule;
-    const nextText = next ? `The next Clan Games run ${fmtTime(next.start)} – ${fmtTime(next.end)}.` : '';
+    const data = store.games || { seasons: [] };
     const howto = `Clash of Clans doesn't publish Clan Games scores, so each member's points are worked out from their
-        <b>Games Champion</b> achievement, which counts every Clan Games point they have earned: it is read once in the
-        12 hours before the games start, every 30 minutes while they run, and once more after they end.`;
+        <b>Games Champion</b> achievement, which counts every Clan Games point they have earned and only moves while Clan Games run.
+        Everyone is read every 6 hours; when anyone's value rises the games have started, each member's last reading from before
+        then is their baseline, and they are read every 30 minutes until nobody's value has changed for 36 hours.`;
 
     if (!data.seasons.length) {
         root.innerHTML = `<div class="page-head"><h1 class="page-title">Clan Games</h1></div>
-            <div class="card empty"><strong>No Clan Games tracked yet</strong>${esc(nextText)}</div>
+            <div class="card empty"><strong>No Clan Games tracked yet</strong>They show up here as soon as a member earns their first points.</div>
             <p class="note" style="margin-top:12px">${howto}</p>`;
         return;
     }
 
     const season = data.seasons.find(s => s.season === wanted) || data.seasons[0];
-    const ph = phase(season);
+    const live = isLive(season);
     const rows = playerRows(season);
     const total = rows.reduce((s, r) => s + r.points, 0);
     const scored = rows.filter(r => r.points > 0);
     const maxed = rows.filter(r => r.points >= MAX_POINTS).length;
     const late = rows.filter(r => r.late).length;
-    const sub = ph === 'live' ? `<span class="badge live">Live</span> ends in ${until(Date.parse(season.end))}`
-        : ph === 'upcoming' ? `Starts in ${until(Date.parse(season.start))} (${esc(fmtTime(season.start))})`
-        : `Ended ${esc(fmtTime(season.end))}`;
+    const sub = live ? `<span class="badge live">Live</span> first points ${esc(fmtTime(season.start))} · latest ${esc(timeAgo(season.lastChange))}`
+        : `${esc(fmtTime(season.start))} – ${esc(fmtTime(season.end))}`;
 
     root.innerHTML = `
         <div class="page-head">
@@ -114,7 +102,7 @@ export function render(root, { season: wanted }) {
             ${tiersHtml(total)}
             <section class="card" aria-labelledby="players-h">
                 <div class="card-head"><div><h2 class="card-title" id="players-h">Players</h2>
-                    <p class="card-sub">${ph === 'upcoming' ? 'Baselines are being read; points show once the games start.' : `${num(MAX_POINTS)} points max per player`}</p></div></div>
+                    <p class="card-sub">${num(MAX_POINTS)} points max per player</p></div></div>
                 <div id="gamesTable"></div>
             </section>
             <p class="note">${howto}${late ? ` ${late === 1 ? 'One player was' : `${late} players were`} first read after the games started
@@ -125,7 +113,7 @@ export function render(root, { season: wanted }) {
     const columns = [
         { key: 'name', label: 'Player', sticky: true, value: r => r.name, render: r => `<div class="cell-player">${r.townHall ? `<img src="${thImg(r.townHall)}" alt="TH${r.townHall}">` : ''}<a class="player-link" href="#/members/${encodeURIComponent(r.tag.slice(1))}" title="${esc(r.name)}">${esc(r.name)}</a></div>` },
         { key: 'points', label: 'Points', num: true, value: r => r.points, render: r => `<div class="games-pts"><div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${Math.min(1, r.points / MAX_POINTS) * 100}%"></div></div><b>${num(r.points)}</b></div>` },
-        { key: 'status', label: 'Status', value: r => statusText(r, ph), render: r => statusBadges(r, ph) || '<span class="muted">—</span>' },
+        { key: 'status', label: 'Status', value: r => statusText(r, live), render: r => statusBadges(r, live) || '<span class="muted">—</span>' },
         { key: 'read', label: 'Last read', value: r => r.valueAt, render: r => `<span title="${esc(fmtTime(r.valueAt))}">${esc(timeAgo(r.valueAt))}</span>`, exportValue: r => fmtTime(r.valueAt) }
     ];
     mountTable(root.querySelector('#gamesTable'), { columns, rows, sort: { key: 'points', dir: 'desc' }, caption: 'Clan Games points by player', noun: 'players', limit: 50 });
