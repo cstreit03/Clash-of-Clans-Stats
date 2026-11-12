@@ -89,7 +89,7 @@ export function fillPredictions(root, { detailed = false } = {}) {
 const pc = (x) => `${Math.round(x * 100)}%`;
 const verdicts = { win: 'Likely win', loss: 'Likely loss', draw: 'Likely draw' };
 /** Shown when no remaining attack can change the result (predict.js decidedResult). */
-const decidedVerdicts = { win: 'Win secured', loss: 'Loss certain' };
+const decidedVerdicts = { win: 'Win secured', draw: 'Draw certain', loss: 'Loss certain' };
 
 const CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const outcomes = [['win', 'pWin', 'w', 'Win', '--chart-good'], ['draw', 'pDraw', 'd', 'Draw', '--chart-neutral'], ['loss', 'pLoss', 'l', 'Loss', '--chart-bad']];
@@ -278,5 +278,9 @@ export function warRow(e) {
             <p class="war-score">${e.clanStars ?? '—'} – ${e.oppStars ?? '—'}</p>
             <div style="margin-top:2px">${status}</div>
         </div>`;
-    return e.id ? `<a class="war-row" href="#/wars/${encodeURIComponent(e.id)}">${inner}</a>` : `<div class="war-row">${inner}</div>`;
+    if (e.id) return `<a class="war-row" href="#/wars/${encodeURIComponent(e.id)}">${inner}</a>`;
+    // A CWL season total opens that season's rounds when they were tracked.
+    const season = e.kind === 'cwl' ? `${e.endTime.slice(0, 4)}-${e.endTime.slice(4, 6)}` : null;
+    if (season && store.cwl.some(s => s.season === season)) return `<a class="war-row" href="#/cwl/${season}">${inner}</a>`;
+    return `<div class="war-row">${inner}</div>`;
 }

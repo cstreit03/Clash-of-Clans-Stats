@@ -3,7 +3,7 @@
  * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard
  */
 import { store } from '../store.js';
-import { esc, assetUrl, fmtSeason, warPhase } from '../util.js';
+import { esc, assetUrl, fmtSeason, fmtDay, parseCoc, warPhase } from '../util.js';
 import { seg, bindToggle, select, bindSelect, exportButtons, noDataMessage, mountTable } from '../ui.js';
 import { cwlStandings, warHistory } from '../stats.js';
 import { bindExports, exportExcel, exportPdf } from '../export.js';
@@ -61,7 +61,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
         exporters = mountScorecard(body, season);
     } else {
         body.innerHTML = `
-            ${live.map(w => warHero(w, { title: `Round ${w.round}` })).join('')}
+            ${live.length ? `<div class="stack">${live.map(w => warHero(w, { title: `Round ${w.round}` })).join('')}</div>` : ''}
             <div class="grid-3" style="margin-top:${live.length ? '16px' : '0'}">
                 <section class="card span-2" aria-labelledby="st-h"><div class="card-head"><div><h2 class="card-title" id="st-h">Group standings</h2>
                     <p class="card-sub">Stars include the +10 bonus for each war won; ties break on total destruction.</p></div></div><div id="standings"></div></section>
@@ -73,7 +73,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
                         const res = phase === 'ended' ? warHistory().find(e => e.id === w.id)?.result : null;
                         return `<a class="war-row" href="#/wars/${encodeURIComponent(w.id)}">
                             <span class="badge">R${w.round}</span>
-                            <div class="li-main"><p class="li-title">${esc(w.opponent.name)}</p><p class="li-sub">${w.clan.attacks || 0}/${w.teamSize} attacks used</p></div>
+                            <div class="li-main"><p class="li-title">${esc(w.opponent.name)}</p><p class="li-sub">${fmtDay(parseCoc(w.startTime))} · ${w.clan.attacks || 0}/${w.teamSize} attacks used</p></div>
                             <div class="result-col"><p class="war-score">${w.clan.stars} – ${w.opponent.stars}</p><div style="margin-top:2px">${res ? resultBadge(res) : phaseBadge(phase)}</div></div></a>`;
                     }).join('')}</div></section>
             </div>`;

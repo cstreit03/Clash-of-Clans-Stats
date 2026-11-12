@@ -312,6 +312,9 @@ export function decidedResult(war) {
     };
     const us = war.clan.members || [], them = war.opponent.members || [];
     const ours = war.clan.stars || 0, theirs = war.opponent.stars || 0;
+    // Both sides have every star, so both are at 100% destruction too: a draw.
+    const max = (war.teamSize || us.length) * 3;
+    if (max && ours >= max && theirs >= max) return 'draw';
     if (ours > theirs + maxGain(them, us)) return 'win';
     if (theirs > ours + maxGain(us, them)) return 'loss';
     return null;
@@ -570,7 +573,7 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
     let pWin = win / sims, pDraw = draw / sims, pLoss = 1 - pWin - pDraw;
     // Only a result no remaining attack can change is certain (see decidedResult).
     const decided = decidedResult(war);
-    if (decided) [pWin, pDraw, pLoss] = decided === 'win' ? [1, 0, 0] : [0, 0, 1];
+    if (decided) [pWin, pDraw, pLoss] = decided === 'win' ? [1, 0, 0] : decided === 'draw' ? [0, 1, 0] : [0, 0, 1];
     const outcome = pWin >= pLoss && pWin >= pDraw ? 'win' : pLoss >= pDraw ? 'loss' : 'draw';
 
     const avg = (list, k) => list.reduce((s, x) => s + x[k], 0) / (list.length || 1);

@@ -9,6 +9,9 @@ import { exportExcel, exportPdf, bindExports } from '../export.js';
 import { planApplies } from '../warPlan.js';
 import { planCardHtml, mountPlanCard } from './warPlanCard.js';
 
+/** "Nov 11, 7:00 PM" in the viewer's time zone. */
+const fmtWhen = (d) => d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 const state = { side: 'us', filter: 'all', sort: 'pos', q: '' };
 
 function attackCell(a, targets, apm, attackerTh) {
@@ -77,7 +80,7 @@ export function render(root, { id }) {
             : `<a class="back-link" href="#/wars">${icons.back}Wars</a>`}
         <div class="page-head">
             <div><h1 class="page-title">vs ${esc(war.opponent.name)}</h1>
-            <p class="page-sub">${fmtDate(parseCoc(war.startTime))} · ${war.kind === 'cwl' ? `CWL round ${war.round}` : 'Regular war'} · ${war.teamSize} v ${war.teamSize}</p></div>
+            <p class="page-sub">Battle day ${fmtWhen(parseCoc(war.startTime))} – ${fmtWhen(parseCoc(war.endTime))} · ${war.kind === 'cwl' ? `CWL round ${war.round}` : 'Regular war'} · ${war.teamSize} v ${war.teamSize}</p></div>
             ${exportButtons()}
         </div>
         <div class="stack">

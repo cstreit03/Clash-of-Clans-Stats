@@ -13,7 +13,8 @@ export function render(root) {
     if (!c) { root.innerHTML = `<h1 class="sr-only">Overview</h1>${noDataMessage()}`; return; }
 
     const history = warHistory();
-    const active = store.wars.filter(w => ['preparation', 'inWar'].includes(warPhase(w)));
+    // Battle day first (during CWL the next round's preparation overlaps it).
+    const active = store.wars.filter(w => ['preparation', 'inWar'].includes(warPhase(w))).sort((a, b) => a.startTime.localeCompare(b.startTime));
     const recent = history.filter(e => e.result).slice(0, 10);
     const form = record(recent);
     const md = membershipDelta(30);

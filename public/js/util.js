@@ -34,8 +34,14 @@ export function parseCoc(s) {
 }
 export const cocDay = (s) => `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
 
-const dateFmt = (opts) => (d) => (typeof d === 'string' && d.length === 10 ? new Date(`${d}T00:00:00Z`) : d)
-    .toLocaleDateString(undefined, { timeZone: 'UTC', ...opts });
+/**
+ * Calendar days ("YYYY-MM-DD", stored in UTC) stay as that day; moments in time
+ * (war and raid start/end times) are shown in the viewer's own time zone, so a
+ * war ending at 02:00 UTC reads as the evening before in the Americas.
+ */
+const dateFmt = (opts) => (d) => typeof d === 'string' && d.length === 10
+    ? new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', ...opts })
+    : d.toLocaleDateString(undefined, opts);
 export const fmtDay = dateFmt({ month: 'short', day: 'numeric' });
 export const fmtDate = dateFmt({ month: 'short', day: 'numeric', year: 'numeric' });
 export const fmtMonth = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
