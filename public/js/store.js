@@ -220,6 +220,13 @@ export async function loadBlacklist() {
 export const saveBlacklistEntry = (tag, reason, name) => blacklistRequest('PUT', `/${encodeURIComponent(tag)}`, { reason, ...(name ? { name } : {}) });
 export const removeBlacklistEntry = (tag) => blacklistRequest('DELETE', `/${encodeURIComponent(tag)}`);
 export const markAlertHandled = (id) => blacklistRequest('POST', `/alerts/${encodeURIComponent(id)}/handled`);
+/** Who a tag belongs to, from the Clash API: { tag, name, townHall, clan }. Throws with .status (404: no such player). */
+export async function lookupPlayer(tag) {
+    const res = await fetch(`api/blacklist/lookup/${encodeURIComponent(tag)}`, { credentials: 'same-origin', cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Lookup failed (${res.status}).`), { status: res.status });
+    return data;
+}
 /** Alerts nobody has marked handled yet (what the bell counts). */
 export const openAlerts = () => (store.blacklist?.alerts || []).filter(a => !a.handledAt);
 

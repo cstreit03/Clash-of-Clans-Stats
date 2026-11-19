@@ -3,8 +3,17 @@
  * add a tag with a reason; if that player is ever back in the clan, an alert
  * shows on their bell (header) until someone marks it handled. Route #/blacklist.
  */
-import { store, canManageBlacklist, loadBlacklist, saveBlacklistEntry, removeBlacklistEntry, markAlertHandled, members } from '../store.js';
+import { store, canManageBlacklist, loadBlacklist, saveBlacklistEntry, removeBlacklistEntry, markAlertHandled, members, lookupPlayer } from '../store.js';
 import { esc, icons, timeAgo, fmtDate } from '../util.js';
+
+/**
+ * What's typed or pasted into the tag box (which shows the # itself): drops any
+ * #, spaces and other characters, upper-cases, and turns the letter O into a zero
+ * (tags never contain O). "#2pulpgl9o" -> "2PULPGL90".
+ */
+export const cleanTag = (s) => String(s || '').toUpperCase().replace(/O/g, '0').replace(/[^0-9A-Z]/g, '');
+/** A complete-looking tag (tags use only these characters; most are 8-9 long). */
+const TAG_RE = /^[0289PYLQGRJCUV]{3,12}$/;
 
 const when = (ms) => ms ? `<span title="${esc(fmtDate(new Date(ms)))} ${esc(new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}">${esc(timeAgo(new Date(ms).toISOString()))}</span>` : '';
 const who = (b) => b?.name ? esc(b.name) : 'someone';
@@ -36,6 +45,51 @@ export function render(root) {
     const setStatus = (text, tone = '') => { status = { text, tone }; const el = body.querySelector('[data-bl-status]'); if (el) { el.textContent = text; el.className = `note plan-status ${tone}`; } };
 
     let keepForm = true;    // redraws (e.g. the bell's refresh) keep what's typed in the form
+    // Who the typed tag belongs to: { tag, state: 'loading' | 'found' | 'missing' | 'error', player?, message? }.
+    let lookup = null, nameTouched = false, lookupTimer = 0, lookupRun = 0;
+    let autoName = '';      // the name the last lookup filled in (replaced when the tag changes; a typed name is kept)
+    const setAutoName = (name) => {
+        const box = body.querySelector('[data-bl-form] [name=name]');
+        if (!box || nameTouched) return;
+        if (box.value === autoName || !box.value) box.value = name;
+        autoName = name;
+    };
+    const lookupHtml = () => {
+        if (!lookup) return '';
+        if (lookup.state === 'loading') return 'Looking up the tag…';
+        if (lookup.state === 'found') {
+            const p = lookup.player;
+            return `${icons.user}<span><b>${esc(p.name || 'Unnamed')}</b>${p.townHall ? ` · TH${p.townHall}` : ''} · ${p.clan ? `in ${esc(p.clan.name)}` : 'not in a clan'}</span>`;
+        }
+        return `<span class="${lookup.state === 'missing' ? 'down' : 'muted'}">${esc(lookup.message)}</span>`;
+    };
+    const showLookup = () => {
+        const el = body.querySelector('[data-bl-lookup]');
+        if (el) { el.innerHTML = lookupHtml(); el.hidden = !lookup; }
+    };
+    /** Looks the tag up (after a short pause in typing) and fills the name unless one was typed. */
+    const scheduleLookup = (raw) => {
+        clearTimeout(lookupTimer);
+        const tag = cleanTag(raw);
+        if (!TAG_RE.test(tag) || tag.length < 6) { lookup = null; setAutoName(''); showLookup(); return; }
+        if (lookup?.tag === tag && lookup.state !== 'error') return;
+        lookup = { tag, state: 'loading' };
+        setAutoName('');
+        showLookup();
+        const run = ++lookupRun;
+        lookupTimer = setTimeout(async () => {
+            try {
+                const player = await lookupPlayer(`#${tag}`);
+                if (run !== lookupRun) return;
+                lookup = { tag, state: 'found', player };
+                setAutoName(player.name || '');
+            } catch (e) {
+                if (run !== lookupRun) return;
+                lookup = { tag, state: e.status === 404 ? 'missing' : 'error', message: e.message };
+            }
+            showLookup();
+        }, 450);
+    };
     const draw = (focus) => {
         const form = body.querySelector('[data-bl-form]');
         const typed = keepForm && form ? { tag: form.tag.value, name: form.name.value, reason: form.reason.value } : null;
@@ -51,14 +105,16 @@ export function render(root) {
                 <div class="stack" style="gap:8px">${open.map(a => alertHtml(a)).join('')}</div></section>` : ''}
             <section class="card" aria-labelledby="bl-form-h">
                 <div class="card-head"><div><h2 class="card-title" id="bl-form-h">${entry ? `Edit ${esc(entry.name || entry.tag)}` : 'Add a player'}</h2>
-                <p class="card-sub">The tag is on their profile in game (it starts with #). The name is looked up from the tag if you leave it empty.</p></div></div>
+                <p class="card-sub">The tag is on their profile in game. Paste it with or without the #; the name fills in from the tag.</p></div></div>
                 <form class="bl-form" data-bl-form novalidate>
-                    <label class="field"><span>Player tag</span><input class="input" name="tag" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="#28YQ9LPJ" value="${esc(entry?.tag || '')}" ${entry ? 'readonly' : ''} list="bl-members"></label>
-                    <label class="field"><span>Name <span class="muted">(optional)</span></span><input class="input" name="name" maxlength="40" autocomplete="off" value="${esc(entry?.name || '')}"></label>
+                    <div class="field"><label for="bl-tag">Player tag</label>
+                        <div class="tag-input${entry ? ' readonly' : ''}"><span class="tag-prefix" aria-hidden="true">#</span><input class="input" id="bl-tag" name="tag" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="20" placeholder="28YQ9LPJ" value="${esc(cleanTag(entry?.tag))}" ${entry ? 'readonly' : ''} list="bl-members" aria-describedby="bl-lookup"></div>
+                        <p class="bl-lookup" id="bl-lookup" data-bl-lookup aria-live="polite" ${lookup ? '' : 'hidden'}>${lookupHtml()}</p></div>
+                    <label class="field"><span>Name <span class="muted">(filled in from the tag)</span></span><input class="input" name="name" maxlength="40" autocomplete="off" value="${esc(entry?.name || '')}"></label>
                     <label class="field bl-reason"><span>Reason</span><textarea class="input" name="reason" required maxlength="500" rows="2" placeholder="e.g. Repeatedly ignored war plan, attacked other members' bases">${esc(entry?.reason || '')}</textarea></label>
                     <div class="row-wrap"><button type="submit" class="btn btn-primary">${entry ? 'Save changes' : 'Add to blacklist'}</button>
                         ${entry ? '<button type="button" class="btn" data-bl-cancel>Cancel</button>' : ''}</div>
-                    <datalist id="bl-members">${[...current.values()].map(m => `<option value="${esc(m.tag)}">${esc(m.name)}</option>`).join('')}</datalist>
+                    <datalist id="bl-members">${[...current.values()].map(m => `<option value="${esc(cleanTag(m.tag))}">${esc(m.name)}</option>`).join('')}</datalist>
                 </form>
                 <p class="note plan-status ${status.tone}" role="status" aria-live="polite" data-bl-status>${esc(status.text)}</p>
             </section>
@@ -90,23 +146,39 @@ export function render(root) {
         return true;
     };
 
+    // The tag box shows the # itself: typing or pasting cleans what's in it (a pasted
+    // "#abc 123" becomes "ABC123"), keeping the caret where it was.
+    body.addEventListener('input', (e) => {
+        const t = e.target;
+        if (t.name === 'name') { nameTouched = t.value.trim() !== '' && t.value !== autoName; return; }
+        if (t.name !== 'tag' || t.readOnly) return;
+        const clean = cleanTag(t.value);
+        if (clean !== t.value) {
+            const before = cleanTag(t.value.slice(0, t.selectionStart ?? t.value.length)).length;
+            t.value = clean;
+            t.setSelectionRange(before, before);
+        }
+        scheduleLookup(clean);
+    });
     body.addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target;
-        const tag = f.tag.value.trim(), reason = f.reason.value.trim(), name = f.name.value.trim();
+        const tag = cleanTag(f.tag.value), reason = f.reason.value.trim(), name = f.name.value.trim();
         if (!tag) { setStatus('Enter the player\'s tag.', 'down'); f.tag.focus(); return; }
+        if (!TAG_RE.test(tag)) { setStatus(`#${tag} isn't a valid tag: tags only use 0 2 8 9 P Y L Q G R J C U V.`, 'down'); f.tag.focus(); return; }
+        if (lookup?.tag === tag && lookup.state === 'missing') { setStatus(`No player has the tag #${tag}. Check it and try again.`, 'down'); f.tag.focus(); return; }
         if (!reason) { setStatus('Give a reason, so other leaders know why.', 'down'); f.reason.focus(); return; }
         f.querySelector('[type=submit]').disabled = true;
         const wasEditing = editing;
-        const ok = await run(() => saveBlacklistEntry(tag, reason, name), wasEditing ? 'Saved.' : `Added ${name || tag.toUpperCase()} to the blacklist.`);
-        if (ok) { editing = null; fresh('[name=tag]'); }
+        const ok = await run(() => saveBlacklistEntry(`#${tag}`, reason, name), wasEditing ? 'Saved.' : `Added ${name || `#${tag}`} to the blacklist.`);
+        if (ok) { editing = null; lookup = null; nameTouched = false; autoName = ''; fresh('[name=tag]'); }
         else f.querySelector('[type=submit]').disabled = false;
     });
     body.addEventListener('click', async (e) => {
         const t = e.target.closest('[data-edit], [data-remove], [data-handle], [data-bl-cancel]');
         if (!t) return;
-        if (t.dataset.edit) { editing = t.dataset.edit; setStatus(''); fresh('[name=reason]'); body.querySelector('[data-bl-form]')?.scrollIntoView({ block: 'nearest' }); return; }
-        if (t.matches('[data-bl-cancel]')) { editing = null; fresh('[name=tag]'); return; }
+        if (t.dataset.edit) { editing = t.dataset.edit; lookup = null; nameTouched = true; setStatus(''); fresh('[name=reason]'); body.querySelector('[data-bl-form]')?.scrollIntoView({ block: 'nearest' }); return; }
+        if (t.matches('[data-bl-cancel]')) { editing = null; lookup = null; nameTouched = false; autoName = ''; fresh('[name=tag]'); return; }
         if (t.dataset.remove) {
             const e2 = store.blacklist.entries.find(x => x.tag === t.dataset.remove);
             if (!confirm(`Remove ${e2?.name || t.dataset.remove} from the blacklist? They won't trigger alerts any more.`)) return;

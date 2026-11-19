@@ -848,6 +848,18 @@ details.disclosure > div { padding-bottom: 14px; }
 .bl-form .bl-reason, .bl-form .row-wrap { grid-column: 1 / -1; }
 .bl-form .input { width: 100%; }
 .bl-form textarea.input { height: auto; padding: 10px 12px; line-height: 1.45; resize: vertical; font-family: inherit; }
+.tag-input { display: flex; align-items: stretch; }
+.tag-prefix {
+    display: grid; place-items: center; padding: 0 10px 0 12px; border: 1px solid var(--line); border-right: 0;
+    border-radius: 10px 0 0 10px; background: var(--surface-2); color: var(--muted); font-weight: 700;
+}
+.tag-input .input { border-radius: 0 10px 10px 0; flex: 1; min-width: 0; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.tag-input .input::placeholder { text-transform: none; }
+.tag-input:focus-within .tag-prefix { border-color: var(--line-strong); }
+.tag-input.readonly .input { background: var(--surface-2); }
+.bl-lookup { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.bl-lookup svg { width: 14px; height: 14px; flex: none; color: var(--good); }
+.bl-form .field > label { font-size: 12px; font-weight: 600; color: var(--muted); }
 .bl-reason-cell { min-width: 200px; max-width: 360px; line-height: 1.45; }
 @media (max-width: 599px) {
     .bl-form { grid-template-columns: 1fr; }

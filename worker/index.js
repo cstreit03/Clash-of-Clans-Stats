@@ -177,18 +177,21 @@ async function handlePlans(req, env, path) {
 
 /**
  * Blacklist, private to Leaders and Co-Leaders: GET /api/blacklist (entries and
- * alerts), PUT / DELETE /api/blacklist/:tag, POST /api/blacklist/alerts/:id/handled.
+ * alerts), GET /api/blacklist/lookup/:tag (who a tag is, from the Clash API),
+ * PUT / DELETE /api/blacklist/:tag, POST /api/blacklist/alerts/:id/handled.
  * Never cached anywhere (private, no-store, Vary: Cookie).
  */
 async function handleBlacklist(req, env, path) {
     const db = env.DB;
     const rest = path === 'blacklist' ? '' : decodeParam(path.slice('blacklist/'.length));
     const alert = /^alerts\/([^/]+)\/handled$/.exec(rest);
-    const ok = (req.method === 'GET' && !rest) || (alert && req.method === 'POST')
-        || (rest && !rest.startsWith('alerts/') && (req.method === 'PUT' || req.method === 'DELETE'));
+    const lookup = /^lookup\/(.+)$/.exec(rest);
+    const ok = (req.method === 'GET' && (!rest || lookup)) || (alert && req.method === 'POST')
+        || (rest && !alert && !lookup && !rest.startsWith('alerts/') && (req.method === 'PUT' || req.method === 'DELETE'));
     if (!ok) return privateJson({ error: 'method not allowed' }, 405);
     try {
         const user = await requireRole(req, env, EDITOR_ROLES);
+        if (lookup) return privateJson(await blacklist.lookupPlayer(env, lookup[1]));
         if (req.method === 'GET') return privateJson(await blacklist.getBlacklist(db));
         if (alert) return privateJson(await blacklist.handleAlert(db, alert[1], user));
         if (req.method === 'DELETE') return privateJson(await blacklist.deleteEntry(db, rest, user));

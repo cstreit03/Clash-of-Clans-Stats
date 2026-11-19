@@ -91,6 +91,23 @@ export async function watchBlacklist(env, now = Date.now()) {
     return `${opened} new`;
 }
 
+/**
+ * GET /api/blacklist/lookup/:tag: the player's current name, Town Hall and clan
+ * from the Clash API, so the form can show who a tag belongs to before saving.
+ */
+export async function lookupPlayer(env, rawTag) {
+    const tag = normalizeTag(rawTag);
+    if (!tag) throw bad('That isn\'t a valid player tag.');
+    let p;
+    try { p = await new CocApi(env).get(`/players/${encodeTag(tag)}`); }
+    catch { throw new HttpError(502, 'Couldn\'t reach the Clash API to look the tag up. You can still save it.'); }
+    if (!p) throw new HttpError(404, `No player with tag ${tag}.`);
+    return {
+        tag, name: typeof p.name === 'string' ? p.name.slice(0, MAX_NAME) : null, townHall: p.townHallLevel ?? null,
+        clan: p.clan ? { tag: p.clan.tag, name: p.clan.name } : null
+    };
+}
+
 /** Looks the player up in the Clash API for their current name (null when it can't). */
 async function playerName(env, tag) {
     try {
