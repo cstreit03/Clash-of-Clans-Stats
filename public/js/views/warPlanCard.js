@@ -127,7 +127,7 @@ export function mountPlanCard(root, war) {
     /** A chosen target in a member's Targets field; editors get an × to remove it. */
     const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel} · ${esc(fit(m, e).label)}">
             <span class="tf-dot ${fit(m, e).tone}" aria-hidden="true"></span>
-            <span class="tf-chip-text">#${e.mapPosition} <span class="tf-chip-name">${esc(e.name)}</span><span class="tf-chip-th">TH${e.townhallLevel}</span></span>
+            <span class="tf-chip-text">#${e.mapPosition} ${esc(e.name)}</span>
             ${editing ? `<button type="button" class="tf-remove" data-remove="${esc(e.tag)}" data-member="${esc(m.tag)}" aria-label="Remove #${e.mapPosition} ${esc(e.name)} from ${esc(m.name)}">×</button>` : ''}
         </span>`;
 
@@ -185,13 +185,14 @@ export function mountPlanCard(root, war) {
             return `<tr class="${isOut ? 'plan-out' : ''}${selected.has(m.tag) && !isOut ? ' plan-sel' : ''}">
                 ${selCell}
                 <td class="num plan-pos">${m.mapPosition}</td>
-                <td class="name"><span class="plan-name">${esc(m.name)}</span><span class="plan-sub">#${m.mapPosition} · TH${m.townhallLevel}</span></td>
+                <td class="name sticky-col">${esc(m.name)}</td>
                 <td class="num plan-th">${m.townhallLevel}</td>
                 <td class="center plan-optcell">${optCell}</td>
                 <td class="plan-targets">${field}</td>
                 <td class="plan-c plan-c-th">${isOut ? '' : lines(thLine)}</td>
                 <td class="plan-c plan-c-shift">${isOut ? '' : lines((e, f) => f.where === 'mirror' ? 'Mirror' : esc(f.where))}</td>
                 <td class="plan-c plan-c-p3 num">${isOut ? '' : lines(p3Line)}</td>
+                <td class="plan-c plan-c-avg num">${isOut ? '' : lines((e, f) => f.mu == null ? '—' : `${f.mu.toFixed(1)}★`)}</td>
                 <td class="plan-c plan-c-rate">${isOut ? '' : lines((e, f) => `<span class="badge ${f.tone}">${f.label}</span>${f.taken ? ` <span class="muted">${esc(f.taken)}</span>` : ''}`)}</td>
             </tr>`;
         }).join('');
@@ -200,14 +201,14 @@ export function mountPlanCard(root, war) {
                 <thead><tr>${editing ? (() => {
                     const n = active().filter(m => selected.has(m.tag)).length, all = active().length;
                     return `<th scope="col" class="center"><input type="checkbox" class="check-input" data-sel-all ${n && n === all ? 'checked' : ''} ${n && n < all ? 'data-mixed' : ''} aria-label="Select everyone who isn't opted out"></th>`;
-                })() : ''}<th scope="col" class="num plan-pos">Pos</th><th scope="col">Name</th><th scope="col" class="num plan-th">TH</th><th scope="col" class="center">Out</th><th scope="col">Targets</th><th scope="col" class="plan-c-th">Their TH</th><th scope="col" class="plan-c-shift">From mirror</th><th scope="col" class="num plan-c-p3" title="Chance of three stars">3★</th><th scope="col" class="plan-c-rate">Rating</th></tr></thead>
+                })() : ''}<th scope="col" class="num plan-pos">Pos</th><th scope="col" class="sticky-col">Name</th><th scope="col" class="num plan-th">TH</th><th scope="col" class="center">Out</th><th scope="col">Targets</th><th scope="col" class="plan-c-th">Their TH</th><th scope="col" class="plan-c-shift">From mirror</th><th scope="col" class="num plan-c-p3" title="Chance of three stars">3★</th><th scope="col" class="num plan-c-avg" title="Average stars expected for this member on this base">Avg ★</th><th scope="col" class="plan-c-rate">Rating</th></tr></thead>
                 <tbody>${rows}</tbody>
             </table></div>
             ${free.length ? `<div class="plan-free">
                 <p class="plan-free-title"><span class="badge warn">${free.length}</span> Enemy bases without an attacker</p>
                 <div class="table-wrap"><table class="table">
                     <caption class="sr-only">Enemy bases without an attacker</caption>
-                    <thead><tr><th scope="col" class="num plan-pos">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th></tr></thead>
+                    <thead><tr><th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th></tr></thead>
                     <tbody>${free.map(e => `<tr><td class="num">${e.mapPosition}</td><td class="name">${esc(e.name)}</td><td class="num">${e.townhallLevel}</td></tr>`).join('')}</tbody>
                 </table></div>
             </div>` : ''}`;
