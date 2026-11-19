@@ -856,6 +856,14 @@ details.disclosure > div { padding-bottom: 14px; }
 .tag-input .input { border-radius: 0 10px 10px 0; flex: 1; min-width: 0; text-transform: uppercase; font-variant-numeric: tabular-nums; }
 .tag-input .input::placeholder { text-transform: none; }
 .tag-input:focus-within .tag-prefix { border-color: var(--line-strong); }
+.tag-input:has(.tag-search) .input { border-radius: 0; }
+.tag-search {
+    display: grid; place-items: center; width: 42px; flex: none; border: 1px solid var(--line); border-left: 0;
+    border-radius: 0 10px 10px 0; background: var(--surface-2); color: var(--text-2); cursor: pointer;
+}
+.tag-search:hover { color: var(--text); background: var(--surface-3); }
+.tag-search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tag-search svg { width: 18px; height: 18px; }
 .tag-input.readonly .input { background: var(--surface-2); }
 .bl-lookup { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
 .bl-lookup svg { width: 14px; height: 14px; flex: none; color: var(--good); }

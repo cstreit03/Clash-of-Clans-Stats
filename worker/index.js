@@ -191,7 +191,7 @@ async function handleBlacklist(req, env, path) {
     if (!ok) return privateJson({ error: 'method not allowed' }, 405);
     try {
         const user = await requireRole(req, env, EDITOR_ROLES);
-        if (lookup) return privateJson(await blacklist.lookupPlayer(env, lookup[1]));
+        if (lookup) return privateJson(await blacklist.lookupPlayer(env, lookup[1], user));
         if (req.method === 'GET') return privateJson(await blacklist.getBlacklist(db));
         if (alert) return privateJson(await blacklist.handleAlert(db, alert[1], user));
         if (req.method === 'DELETE') return privateJson(await blacklist.deleteEntry(db, rest, user));

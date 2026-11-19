@@ -15,6 +15,7 @@
  */
 import { HttpError, readJson, assertSettled } from './plans.js';
 import { CocApi, encodeTag } from './coc.js';
+import { reserveApiCall } from './auth.js';
 
 const MAX_REASON = 500, MAX_NAME = 40, MAX_ENTRIES = 1000, ALERT_HISTORY = 50;
 const bad = (message) => new HttpError(400, message);
@@ -94,10 +95,14 @@ export async function watchBlacklist(env, now = Date.now()) {
 /**
  * GET /api/blacklist/lookup/:tag: the player's current name, Town Hall and clan
  * from the Clash API, so the form can show who a tag belongs to before saving.
+ * The form only asks when told to (search button, Enter or a paste), and each
+ * call counts against a per-user and a site-wide limit per 15 minutes.
  */
-export async function lookupPlayer(env, rawTag) {
+export async function lookupPlayer(env, rawTag, user, now = Date.now()) {
     const tag = normalizeTag(rawTag);
     if (!tag) throw bad('That isn\'t a valid player tag.');
+    // Each lookup is a Clash API call: limited per user and site-wide (auth.js).
+    await reserveApiCall(env, 'lookup', user, now);
     let p;
     try { p = await new CocApi(env).get(`/players/${encodeTag(tag)}`); }
     catch { throw new HttpError(502, 'Couldn\'t reach the Clash API to look the tag up. You can still save it.'); }

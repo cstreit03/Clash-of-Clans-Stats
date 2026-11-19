@@ -46,7 +46,9 @@ export function render(root) {
 
     let keepForm = true;    // redraws (e.g. the bell's refresh) keep what's typed in the form
     // Who the typed tag belongs to: { tag, state: 'loading' | 'found' | 'missing' | 'error', player?, message? }.
-    let lookup = null, nameTouched = false, lookupTimer = 0, lookupRun = 0;
+    let lookup = null, nameTouched = false, lookupRun = 0;
+    // Every answer from the Clash API is kept for this visit, so a tag is never looked up twice.
+    const answers = new Map();
     let autoName = '';      // the name the last lookup filled in (replaced when the tag changes; a typed name is kept)
     const setAutoName = (name) => {
         const box = body.querySelector('[data-bl-form] [name=name]');
@@ -68,27 +70,34 @@ export function render(root) {
         if (el) { el.innerHTML = lookupHtml(); el.hidden = !lookup; }
     };
     /** Looks the tag up (after a short pause in typing) and fills the name unless one was typed. */
-    const scheduleLookup = (raw) => {
-        clearTimeout(lookupTimer);
+    /**
+     * Who a tag belongs to. Clan members (now or in the roster history the page
+     * has) are answered locally; anyone else is one Clash API call, made only
+     * when asked (search button, Enter, or pasting a whole tag) and remembered.
+     */
+    const runLookup = async (raw) => {
         const tag = cleanTag(raw);
-        if (!TAG_RE.test(tag) || tag.length < 6) { lookup = null; setAutoName(''); showLookup(); return; }
-        if (lookup?.tag === tag && lookup.state !== 'error') return;
+        if (!tag) { lookup = null; showLookup(); return; }
+        if (!TAG_RE.test(tag)) { lookup = { tag, state: 'missing', message: `#${tag} isn't a valid tag: tags only use 0 2 8 9 P Y L Q G R J C U V.` }; showLookup(); return; }
+        const local = members().find(m => m.tag === `#${tag}`);
+        if (local && !answers.has(tag)) answers.set(tag, { tag, state: 'found', player: { name: local.name, townHall: local.townHallLevel, clan: store.clan ? { name: store.clan.name } : null } });
+        if (answers.has(tag)) { lookup = answers.get(tag); setAutoName(lookup.player?.name || ''); showLookup(); return; }
         lookup = { tag, state: 'loading' };
         setAutoName('');
         showLookup();
         const run = ++lookupRun;
-        lookupTimer = setTimeout(async () => {
-            try {
-                const player = await lookupPlayer(`#${tag}`);
-                if (run !== lookupRun) return;
-                lookup = { tag, state: 'found', player };
-                setAutoName(player.name || '');
-            } catch (e) {
-                if (run !== lookupRun) return;
-                lookup = { tag, state: e.status === 404 ? 'missing' : 'error', message: e.message };
-            }
-            showLookup();
-        }, 450);
+        try {
+            const player = await lookupPlayer(`#${tag}`);
+            answers.set(tag, { tag, state: 'found', player });
+        } catch (e) {
+            if (e.status === 404) answers.set(tag, { tag, state: 'missing', message: e.message });
+            else if (run === lookupRun) { lookup = { tag, state: 'error', message: e.message }; showLookup(); }
+            if (!answers.has(tag)) return;
+        }
+        if (run !== lookupRun || cleanTag(body.querySelector('[data-bl-form] [name=tag]')?.value) !== tag) return;
+        lookup = answers.get(tag);
+        setAutoName(lookup.player?.name || '');
+        showLookup();
     };
     const draw = (focus) => {
         const form = body.querySelector('[data-bl-form]');
@@ -105,10 +114,11 @@ export function render(root) {
                 <div class="stack" style="gap:8px">${open.map(a => alertHtml(a)).join('')}</div></section>` : ''}
             <section class="card" aria-labelledby="bl-form-h">
                 <div class="card-head"><div><h2 class="card-title" id="bl-form-h">${entry ? `Edit ${esc(entry.name || entry.tag)}` : 'Add a player'}</h2>
-                <p class="card-sub">The tag is on their profile in game. Paste it with or without the #; the name fills in from the tag.</p></div></div>
+                <p class="card-sub">The tag is on their profile in game. Paste it with or without the #, then press the search button to fill in their name.</p></div></div>
                 <form class="bl-form" data-bl-form novalidate>
                     <div class="field"><label for="bl-tag">Player tag</label>
-                        <div class="tag-input${entry ? ' readonly' : ''}"><span class="tag-prefix" aria-hidden="true">#</span><input class="input" id="bl-tag" name="tag" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="20" placeholder="28YQ9LPJ" value="${esc(cleanTag(entry?.tag))}" ${entry ? 'readonly' : ''} list="bl-members" aria-describedby="bl-lookup"></div>
+                        <div class="tag-input${entry ? ' readonly' : ''}"><span class="tag-prefix" aria-hidden="true">#</span><input class="input" id="bl-tag" name="tag" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="search" maxlength="20" placeholder="28YQ9LPJ" value="${esc(cleanTag(entry?.tag))}" ${entry ? 'readonly' : ''} list="bl-members" aria-describedby="bl-lookup">
+                            ${entry ? '' : `<button type="button" class="tag-search" data-bl-search aria-label="Look up this tag" title="Look up this tag">${icons.search}</button>`}</div>
                         <p class="bl-lookup" id="bl-lookup" data-bl-lookup aria-live="polite" ${lookup ? '' : 'hidden'}>${lookupHtml()}</p></div>
                     <label class="field"><span>Name <span class="muted">(filled in from the tag)</span></span><input class="input" name="name" maxlength="40" autocomplete="off" value="${esc(entry?.name || '')}"></label>
                     <label class="field bl-reason"><span>Reason</span><textarea class="input" name="reason" required maxlength="500" rows="2" placeholder="e.g. Repeatedly ignored war plan, attacked other members' bases">${esc(entry?.reason || '')}</textarea></label>
@@ -158,7 +168,19 @@ export function render(root) {
             t.value = clean;
             t.setSelectionRange(before, before);
         }
-        scheduleLookup(clean);
+        // A new tag clears the last answer (unless this tag was looked up already);
+        // pasting a tag or picking a member from the list looks it up right away.
+        if (lookup?.tag !== clean) {
+            const known = answers.get(clean);
+            lookupRun++;
+            lookup = known || null;
+            setAutoName(known?.player?.name || '');
+            showLookup();
+        }
+        if (e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText') runLookup(clean);
+    });
+    body.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && e.target.name === 'tag' && !e.target.readOnly) { e.preventDefault(); runLookup(e.target.value); }
     });
     body.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -175,6 +197,7 @@ export function render(root) {
         else f.querySelector('[type=submit]').disabled = false;
     });
     body.addEventListener('click', async (e) => {
+        if (e.target.closest('[data-bl-search]')) { runLookup(body.querySelector('[data-bl-form] [name=tag]').value); return; }
         const t = e.target.closest('[data-edit], [data-remove], [data-handle], [data-bl-cancel]');
         if (!t) return;
         if (t.dataset.edit) { editing = t.dataset.edit; lookup = null; nameTouched = true; setStatus(''); fresh('[name=reason]'); body.querySelector('[data-bl-form]')?.scrollIntoView({ block: 'nearest' }); return; }

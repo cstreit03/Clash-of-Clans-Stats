@@ -88,7 +88,9 @@ const LIMITS = {
     'verify-discord': 5,    // player checks per Discord account (one account can't use up the site-wide budget)
     'verify-global': 60,    // player checks site-wide: protects the CoC API key
     'signin-ip': 20,        // finished Discord sign-ins (code exchanges) per IP bucket
-    'signin-discord': 10    // finished Discord sign-ins per Discord account
+    'signin-discord': 10,   // finished Discord sign-ins per Discord account
+    'lookup-user': 20,      // blacklist tag lookups per signed-in Leader / Co-Leader
+    'lookup-global': 60     // blacklist tag lookups site-wide: protects the CoC API key
 };
 /** After this many player checks per Discord account and window, a failed one also clears the link cookie. */
 const MAX_LINK_FAILS = LIMITS['verify-discord'];
@@ -340,6 +342,23 @@ async function reserve(db, scope, key, now, { sub = '', limit = LIMITS[scope] } 
         ON CONFLICT (scope, key, win, sub) DO UPDATE SET n = n + 1 WHERE n < ?5`)
         .bind(scope, key, sub, windowOf(now), limit).run();
     return (r?.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Reserves one Clash API call for a signed-in feature (e.g. blacklist lookups):
+ * one per `user` and one site-wide, per 15-minute window. Throws 429 with the
+ * wait when either is used up.
+ */
+export async function reserveApiCall(env, kind, user, now = Date.now()) {
+    const db = env.DB;
+    const scopeUser = `${kind}-user`, scopeAll = `${kind}-global`;
+    if (!LIMITS[scopeUser] || !LIMITS[scopeAll]) throw new Error(`unknown limit ${kind}`);
+    if (!(await reserve(db, scopeUser, await limitKey(env, scopeUser, user.tag), now))) {
+        throw tooMany(now, `That's a lot of lookups (${LIMITS[scopeUser]} per 15 minutes).`);
+    }
+    if (!(await reserve(db, scopeAll, await limitKey(env, scopeAll, 'all'), now))) {
+        throw tooMany(now, 'Lookups are busy across the site right now.');
+    }
 }
 
 /** Current count of a counter (a read only). */
