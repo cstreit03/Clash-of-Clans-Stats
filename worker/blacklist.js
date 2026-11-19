@@ -92,64 +92,98 @@ export async function watchBlacklist(env, now = Date.now()) {
     return `${opened} new`;
 }
 
+const DAY = 86_400_000;
+const FOUND_TTL = DAY;            // a found player can be saved for a day after the lookup
+const MISSING_TTL = 60 * 60_000;  // "no such player" is remembered for an hour
+
+const listedInfo = (row) => row ? { name: row.name, reason: row.reason, addedBy: parseBy(row.added_by), addedAt: row.added_at } : null;
+
 /**
- * GET /api/blacklist/lookup/:tag: the player's current name, Town Hall and clan
- * from the Clash API, so the form can show who a tag belongs to before saving.
- * The form only asks when told to (search button, Enter or a paste), and each
- * call counts against a per-user and a site-wide limit per 15 minutes.
+ * Who a tag belongs to, using as few Clash API calls as possible: clan members
+ * come from the stored roster, and every API answer is kept in player_checks
+ * (found: a day; no such player: an hour) and shared by all leaders. Only a tag
+ * with no fresh answer costs an API call, which counts against the per-user and
+ * site-wide lookup limits. Throws 404 when there's no such player.
+ */
+async function resolvePlayer(env, tag, user, now) {
+    const db = env.DB;
+    const known = await db.prepare('SELECT name, town_hall FROM member_daily WHERE tag = ? ORDER BY date DESC LIMIT 1').bind(tag).first();
+    if (known) return { tag, name: known.name, townHall: known.town_hall ?? null, clan: null, source: 'roster' };
+    const cached = await db.prepare('SELECT found, name, town_hall, clan, checked FROM player_checks WHERE tag = ?').bind(tag).first();
+    if (cached && now - cached.checked < (cached.found ? FOUND_TTL : MISSING_TTL)) {
+        if (!cached.found) throw new HttpError(404, `No player with tag ${tag}.`);
+        return { tag, name: cached.name, townHall: cached.town_hall, clan: cached.clan ? JSON.parse(cached.clan) : null, source: 'cache' };
+    }
+    if (!user) throw bad(`Search for ${tag} first, so only real players go on the list.`);
+    await reserveApiCall(env, 'lookup', user, now);
+    let p;
+    try { p = await new CocApi(env).get(`/players/${encodeTag(tag)}`); }
+    catch { throw new HttpError(502, 'Couldn\'t reach the Clash API to look the tag up. Try again in a minute.'); }
+    const found = p ? {
+        tag, name: typeof p.name === 'string' ? p.name.slice(0, MAX_NAME) : null, townHall: p.townHallLevel ?? null,
+        clan: p.clan ? { tag: p.clan.tag, name: p.clan.name } : null, source: 'api'
+    } : null;
+    await db.batch([
+        db.prepare(`INSERT INTO player_checks (tag, found, name, town_hall, clan, checked) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (tag) DO UPDATE SET found = excluded.found, name = excluded.name, town_hall = excluded.town_hall, clan = excluded.clan, checked = excluded.checked`)
+            .bind(tag, found ? 1 : 0, found?.name ?? null, found?.townHall ?? null, found?.clan ? JSON.stringify(found.clan) : null, now),
+        db.prepare('DELETE FROM player_checks WHERE checked < ?').bind(now - 7 * DAY)
+    ]);
+    if (!found) throw new HttpError(404, `No player with tag ${tag}.`);
+    return found;
+}
+
+/**
+ * GET /api/blacklist/lookup/:tag: who a tag belongs to (name, Town Hall, clan),
+ * so the form can confirm a real player before saving. A tag already on the
+ * blacklist answers with that entry (listed) and makes no API call. The form
+ * only asks when told to (search button, Enter or a paste).
  */
 export async function lookupPlayer(env, rawTag, user, now = Date.now()) {
     const tag = normalizeTag(rawTag);
     if (!tag) throw bad('That isn\'t a valid player tag.');
-    // Each lookup is a Clash API call: limited per user and site-wide (auth.js).
-    await reserveApiCall(env, 'lookup', user, now);
-    let p;
-    try { p = await new CocApi(env).get(`/players/${encodeTag(tag)}`); }
-    catch { throw new HttpError(502, 'Couldn\'t reach the Clash API to look the tag up. You can still save it.'); }
-    if (!p) throw new HttpError(404, `No player with tag ${tag}.`);
-    return {
-        tag, name: typeof p.name === 'string' ? p.name.slice(0, MAX_NAME) : null, townHall: p.townHallLevel ?? null,
-        clan: p.clan ? { tag: p.clan.tag, name: p.clan.name } : null
-    };
+    const row = await env.DB.prepare('SELECT * FROM blacklist WHERE tag = ?').bind(tag).first();
+    if (row) return { tag, name: row.name, townHall: null, clan: null, listed: listedInfo(row) };
+    return resolvePlayer(env, tag, user, now);
 }
 
-/** Looks the player up in the Clash API for their current name (null when it can't). */
-async function playerName(env, tag) {
-    try {
-        const p = await new CocApi(env).get(`/players/${encodeTag(tag)}`);
-        if (p === null) throw new HttpError(404, `No player with tag ${tag}. Check the tag and try again.`);
-        return typeof p?.name === 'string' ? p.name.slice(0, MAX_NAME) : null;
-    } catch (e) {
-        if (e instanceof HttpError) throw e;
-        return null;   // API down or timing out: save without a looked-up name
-    }
-}
-
-/** PUT /api/blacklist/:tag, body { reason, name? }: adds or edits an entry. Returns the new list. */
+/**
+ * PUT /api/blacklist/:tag, body { reason, mode }: mode "add" (the default) puts a
+ * player on the list; it's refused when they're already on it (409) or when the
+ * tag hasn't been looked up and found (the name comes from that lookup, never
+ * from the request). Mode "edit" changes the reason of an existing entry only;
+ * who added it and when stay as they were. Returns the new list.
+ */
 export async function putEntry(env, rawTag, req, user, now = Date.now()) {
     const db = env.DB;
     const tag = normalizeTag(rawTag);
     if (!tag) throw bad('That isn\'t a valid player tag (like #2PULPGL90).');
     const body = await readJson(req);
     if (!isObj(body)) throw bad('Body must be { "reason": "..." }.');
+    const mode = body.mode ?? 'add';
+    if (mode !== 'add' && mode !== 'edit') throw bad('mode must be "add" or "edit".');
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (!reason) throw bad('Give a reason, so other leaders know why they were removed.');
     if (reason.length > MAX_REASON) throw bad(`Keep the reason under ${MAX_REASON} characters.`);
-    let name = typeof body.name === 'string' ? body.name.trim().slice(0, MAX_NAME) : '';
     await assertSettled(db, user, new Date(now));
 
-    const existing = await db.prepare('SELECT tag FROM blacklist WHERE tag = ?').bind(tag).first();
-    if (!existing) {
-        const n = await db.prepare('SELECT COUNT(*) n FROM blacklist').first();
-        if ((n?.n ?? 0) >= MAX_ENTRIES) throw bad(`The blacklist is full (${MAX_ENTRIES} players). Remove some first.`);
+    const existing = await db.prepare('SELECT * FROM blacklist WHERE tag = ?').bind(tag).first();
+    if (mode === 'edit') {
+        if (!existing) throw new HttpError(404, 'That player isn\'t on the blacklist any more.');
+        await db.prepare('UPDATE blacklist SET reason = ?, updated_by = ?, updated_at = ? WHERE tag = ?').bind(reason, by(user), now, tag).run();
+        return getBlacklist(db);
     }
-    if (!name) {
-        const known = await db.prepare('SELECT name FROM member_daily WHERE tag = ? ORDER BY date DESC LIMIT 1').bind(tag).first();
-        name = known?.name || (await playerName(env, tag)) || '';
+    if (existing) {
+        const added = parseBy(existing.added_by)?.name;
+        throw new HttpError(409, `${existing.name || tag} is already on the blacklist${added ? ` (added by ${added})` : ''}. Edit their entry instead.`);
     }
-    await db.prepare(`INSERT INTO blacklist (tag, name, reason, added_by, added_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (tag) DO UPDATE SET name = excluded.name, reason = excluded.reason, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-        .bind(tag, name || null, reason, by(user), now, by(user), now).run();
+    const n = await db.prepare('SELECT COUNT(*) n FROM blacklist').first();
+    if ((n?.n ?? 0) >= MAX_ENTRIES) throw bad(`The blacklist is full (${MAX_ENTRIES} players). Remove some first.`);
+    // Only players the roster or a lookup has confirmed: no API call here (user null).
+    const player = await resolvePlayer(env, tag, null, now);
+    const r = await db.prepare(`INSERT INTO blacklist (tag, name, reason, added_by, added_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (tag) DO NOTHING`).bind(tag, player.name || null, reason, by(user), now, by(user), now).run();
+    if (!(r?.meta?.changes > 0)) throw new HttpError(409, `${player.name || tag} was just added by someone else.`);
     // In the clan right now: alert at once rather than at the next sync.
     await checkBlacklist(db, await currentMembers(db), now);
     return getBlacklist(db);

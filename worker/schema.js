@@ -27,6 +27,8 @@ const STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS blacklist ( tag TEXT PRIMARY KEY, name TEXT, reason TEXT NOT NULL, added_by TEXT, added_at INTEGER NOT NULL, updated_by TEXT, updated_at INTEGER NOT NULL )`,
     `CREATE TABLE IF NOT EXISTS blacklist_alerts ( id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, name TEXT, seen_at INTEGER NOT NULL, left_at INTEGER, handled_by TEXT, handled_at INTEGER )`,
     `CREATE INDEX IF NOT EXISTS blacklist_alerts_open ON blacklist_alerts (left_at, tag)`,
+    // Clash API player lookups for the blacklist form (found = 0: no such player), shared by all leaders and pruned after a week.
+    `CREATE TABLE IF NOT EXISTS player_checks ( tag TEXT PRIMARY KEY, found INTEGER NOT NULL, name TEXT, town_hall INTEGER, clan TEXT, checked INTEGER NOT NULL )`,
     // Accounts (worker/auth.js): Sign in with Discord. Times are epoch milliseconds; tokens are stored as SHA-256 hex only.
     // The email + password tables of earlier versions are dropped (no emails or password hashes are kept). Their
     // names are never reused, so dropping them on every first run of an isolate is a no-op once they are gone.

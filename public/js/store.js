@@ -217,7 +217,8 @@ export async function loadBlacklist() {
     try { return await blacklistRequest('GET'); }
     catch (e) { console.error('Could not load the blacklist', e); return null; }
 }
-export const saveBlacklistEntry = (tag, reason, name) => blacklistRequest('PUT', `/${encodeURIComponent(tag)}`, { reason, ...(name ? { name } : {}) });
+/** mode 'add' (a looked-up, found player not on the list yet) or 'edit' (the reason of an existing entry). */
+export const saveBlacklistEntry = (tag, reason, mode = 'add') => blacklistRequest('PUT', `/${encodeURIComponent(tag)}`, { reason, mode });
 export const removeBlacklistEntry = (tag) => blacklistRequest('DELETE', `/${encodeURIComponent(tag)}`);
 export const markAlertHandled = (id) => blacklistRequest('POST', `/alerts/${encodeURIComponent(id)}/handled`);
 /** Who a tag belongs to, from the Clash API: { tag, name, townHall, clan }. Throws with .status (404: no such player). */
