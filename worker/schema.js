@@ -2,7 +2,7 @@
  * D1 schema. Applied automatically (idempotent) before the Worker first touches
  * the database, so a fresh deploy needs no migration step.
  */
-const STATEMENTS = [
+export const STATEMENTS = [
     `CREATE TABLE IF NOT EXISTS wars ( id TEXT PRIMARY KEY, kind TEXT NOT NULL, ours INTEGER NOT NULL DEFAULT 1, season TEXT, round INTEGER, state TEXT, start_time TEXT, end_time TEXT, data TEXT NOT NULL, updated_at TEXT NOT NULL )`,
     `CREATE INDEX IF NOT EXISTS wars_start ON wars (ours, start_time)`,
     `CREATE INDEX IF NOT EXISTS wars_season ON wars (season)`,

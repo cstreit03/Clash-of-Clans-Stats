@@ -4,9 +4,23 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --test-scheduled",
+    "demo": "node scripts/demo-seed.mjs && wrangler dev",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
     "wrangler": "4.153.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "CLAN_TAG": {
+        "description": "Your clan tag, including the # (in game: your clan's profile, under its name)."
+      },
+      "COC_API_BASE": {
+        "description": "Leave as is. The RoyaleAPI proxy lets your Clash of Clans API key work from Cloudflare (allow IP 45.79.218.79 on the key)."
+      },
+      "COC_API_TOKEN": {
+        "description": "Your Clash of Clans API token from developer.clashofclans.com, created with IP 45.79.218.79 allowed."
+      }
+    }
   }
 }

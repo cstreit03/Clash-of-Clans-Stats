@@ -1,14 +1,212 @@
 # CoC Clan Stats Dashboard
 
-A dashboard for tracking a Clash of Clans clan: wars with live win/draw/loss predictions, Clan War League with a member scorecard, raid weekends, roster history and exportable reports. Works on phones and desktops, in light and dark mode.
+A free, self-hosted dashboard for your Clash of Clans clan: wars with live win/draw/loss predictions, war plans, Clan War League with a member scorecard, raid weekends, Clan Games, roster history and exportable Excel/PDF reports. Works on phones and desktops, in light and dark mode.
 
-It runs entirely on Cloudflare's free tier. A Worker serves the dashboard, pulls fresh data from the Clash of Clans API every hour (every 5 minutes around the end of a war), and stores the history in a D1 (SQLite) database. There are no GitHub Actions and no data committed to the repo.
+**Fork it, add your clan tag and an API key, and deploy it to your own Cloudflare account in about 15 minutes.** It runs on Cloudflare's free tier: no server to look after, no database to set up, nothing to pay.
 
-Live example: https://clash.kenaz.dev
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cstreit03/clash-of-clans-stats)
 
 ![Overview](demo-images/overview.png)
 
+> [!NOTE]
+> The screenshots use made-up demo data: **Seeded Clan**, its members and the *Sample Rival* clans aren't real. You can load the same data yourself with `npm run demo` ([Try it locally](#try-it-locally-with-demo-data)).
+
+## Contents
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Deploy your own (fork + Cloudflare)](#deploy-your-own)
+  - [What you need](#what-you-need)
+  - [Variables and secrets](#variables-and-secrets)
+  - [Optional: custom domain](#optional-custom-domain)
+  - [Optional: Sign in with Discord](#optional-sign-in-with-discord)
+  - [Optional: Cloudflare Access for extra protection](#optional-cloudflare-access-for-extra-protection)
+  - [Keeping your fork up to date](#keeping-your-fork-up-to-date)
+  - [Troubleshooting](#troubleshooting)
+- [Try it locally with demo data](#try-it-locally-with-demo-data)
+- [Feature details](#feature-details)
+- [How it works](#how-it-works)
+- [Accounts: security model](#accounts-security-model)
+- [API](#api) · [Project layout](#project-layout)
+
 ## Features
+
+| | Feature | What you get | Why it helps |
+|---|---|---|---|
+| <img src="demo-images/icons/overview.svg" width="20" height="20" alt=""> | **Overview** | Members and 30-day change, recent form, all-time wins, capital gold, the current war with its prediction, recent results and the membership trend | The state of the clan on one screen |
+| <img src="demo-images/icons/wars.svg" width="20" height="20" alt=""> | **Live war predictions** | Win / draw / loss chances from 2,000 simulations of the remaining attacks, updated through battle day, with the pre-war prediction kept for comparison | Know whether to push for stars or clean up, and see how good the model has been |
+| <img src="demo-images/icons/wars.svg" width="20" height="20" alt=""> | **War history & breakdowns** | Every war (tracked + public war log), filterable; per war: our attacks, their attacks, base-by-base matchups, three-stars, misses, bases left to clean up | Spot who carries, who misses, and which bases keep holding |
+| <img src="demo-images/icons/wars.svg" width="20" height="20" alt=""> | **War plans** | Mirror by default; Leaders and Co-Leaders assign targets, opt members out and shift several at once; a violations report checks every attack against the plan | Plans everyone can see in one place, and fair, automatic rule checks |
+| <img src="demo-images/icons/cwl.svg" width="20" height="20" alt=""> | **Clan War League** | Group standings with the war-win bonus, our rounds, and a member scorecard scored with rules you set (Excel export keeps the formulas live) | Pick the CWL roster and hand out bonuses on data, not memory |
+| <img src="demo-images/icons/raids.svg" width="20" height="20" alt=""> | **Raid Weekends** | Capital gold, attacks, stars and damage per player; our raids and defenses | See who uses their raid attacks |
+| <img src="demo-images/icons/members.svg" width="20" height="20" alt=""> | **Clan Games** | Every member's points, reward tiers, bonus earned and maxed, past games (worked out from achievements, since the API has no Clan Games endpoint) | Who actually helped reach the top tier |
+| <img src="demo-images/icons/members.svg" width="20" height="20" alt=""> | **Members & player profiles** | Search and sort, the roster on any past date, tenure, donations over time, every war attack | Promotions and kicks backed by history |
+| <img src="demo-images/icons/reports.svg" width="20" height="20" alt=""> | **11 reports, Excel & PDF** | Member war performance, war stats, prediction track record, war-plan violations, CWL scorecard, membership, donations, inactive members, raids, Clan Games, roster composition | Share results in Discord or a spreadsheet in one click |
+| <img src="demo-images/icons/account.svg" width="20" height="20" alt=""> | **Blacklist & alerts** | Leaders keep a list of removed players with a reason; if one joins again, an alert appears on the bell within 5 minutes | Rule-breakers don't slip back in unnoticed |
+| <img src="demo-images/icons/account.svg" width="20" height="20" alt=""> | **Sign in with Discord** (optional) | No passwords or emails; members prove their player with the in-game API token; roles always come from the game | Leader tools stay with your actual leaders, with no admin list to maintain |
+| <img src="demo-images/icons/mobile.svg" width="20" height="20" alt=""> | **Mobile, light/dark, accessible** | Bottom tab bar on phones, theme toggle, keyboard and screen-reader support (WCAG 2.1 AA) | Works for everyone in the clan, on any device |
+| ☁️ | **Free, zero-maintenance hosting** | One Cloudflare Worker + a D1 database, both on the free plan; data collected hourly (every 5 minutes near a war's end) | Nothing to run or pay for; history builds up on its own |
+| 🔒 | **Private by design** | Secrets only in Cloudflare, war plans and blacklist visible only to signed-in members, hardened headers and rate limits | Safe to share the link with your clan |
+
+## Screenshots
+
+| Wars | War breakdown |
+|---|---|
+| ![Wars](demo-images/wars.png) | ![War detail](demo-images/war-detail.png) |
+| **War plan (Leaders and Co-Leaders)** | **CWL standings** |
+| ![War plan](demo-images/war-plan.png) | ![CWL](demo-images/cwl.png) |
+| **CWL member scorecard** | **Raid Weekends** |
+| ![CWL scorecard](demo-images/cwl-scorecard.png) | ![Raids](demo-images/raids.png) |
+| **Clan Games** | **Members** |
+| ![Clan Games](demo-images/games.png) | ![Members](demo-images/members.png) |
+| **Player profile** | **Reports** |
+| ![Player](demo-images/player.png) | ![Reports](demo-images/reports.png) |
+| **Clan war statistics report** | **Blacklist & alerts** |
+| ![War statistics](demo-images/report-war-stats.png) | ![Blacklist](demo-images/blacklist.png) |
+
+<p>
+<img src="demo-images/mobile.png" alt="Mobile, dark" width="280">
+<img src="demo-images/mobile-light.png" alt="Mobile, light" width="280">
+</p>
+
+## Deploy your own
+
+Each copy of this dashboard tracks **one clan** and runs in **your own** Cloudflare account, with your own API key. Nothing is shared with this repository or anyone else's deployment.
+
+### What you need
+- A **GitHub** account (to fork the repo, so Cloudflare can deploy it and redeploy on every change).
+- A free **Cloudflare** account: [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up).
+- A free **Clash of Clans developer** account, for the API key: [developer.clashofclans.com](https://developer.clashofclans.com).
+- Your **clan tag** (in game: open your clan's profile; the tag starting with `#` is under the name).
+- Optional: a domain on Cloudflare (for a nicer address), and a Discord application (for member sign-in).
+
+### Step 1: Create a Clash of Clans API key
+1. Sign in at [developer.clashofclans.com](https://developer.clashofclans.com) > your name > **My Account** > **Create New Key**.
+2. Give it any name and description. Under **Allowed IP Addresses** enter **`45.79.218.79`**.
+3. Create it, open it and copy the **Token**. Keep it somewhere safe for step 4; you'll paste it into Cloudflare, never into the repo.
+
+Why that IP? Clash of Clans keys only work from the IP addresses you list, and Cloudflare Workers don't have a fixed IP. `45.79.218.79` is the free [RoyaleAPI proxy](https://docs.royaleapi.com/proxy.html), which the Worker sends its requests through. (See [Who is trusted](#accounts-security-model) if you'd rather run your own proxy.)
+
+### Step 2: Fork the repository and set your clan
+1. Click **Fork** at the top of this page and create the fork in your account.
+2. In your fork, open **`wrangler.toml`** and click the pencil icon to edit it on GitHub. Change two lines:
+   ```toml
+   name = "my-clan-stats"        # your Worker's name: lowercase letters, digits and dashes
+   ...
+   [vars]
+   CLAN_TAG = "#YOURTAG"         # your clan tag, including the #
+   ```
+   Leave everything else as it is. **Commit changes**.
+
+> [!TIP]
+> Prefer one click? The **Deploy to Cloudflare** button at the top does steps 2 and 3 for you: it copies the repo into your GitHub account, creates the database and Worker, and asks for `CLAN_TAG` and `COC_API_TOKEN` along the way. You can then skip to [step 5](#step-5-open-your-dashboard).
+
+### Step 3: Deploy it on Cloudflare
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com) open **Workers & Pages** > **Create** > **Import a repository** (connect your GitHub account when asked, and give it access to your fork).
+2. Pick your fork. Keep the defaults: the **deploy command** is `npx wrangler deploy`, no build command needed.
+3. **Deploy**. The first deploy creates the Worker and its D1 database (`coc-stats`) by itself; the Worker creates its tables on first use. There are no migrations to run.
+
+From now on every commit to your fork's main branch redeploys automatically.
+
+### Step 4: Add your API key (and other secrets)
+Open the Worker > **Settings** > **Variables and Secrets** > **Add**:
+- Type **Secret**, name **`COC_API_TOKEN`**, value: the token from step 1. **Deploy**.
+
+> [!WARNING]
+> Use **Settings > Variables and Secrets**, not the *Variables and secrets* box under **Settings > Build**. Build variables only exist while building; the running Worker can't see them and the site will say "COC_API_TOKEN secret is not set".
+
+`keep_vars = true` in `wrangler.toml` keeps whatever you add here across future deploys.
+
+### Step 5: Open your dashboard
+Open the Worker's address (shown on its page, like `https://my-clan-stats.<your-subdomain>.workers.dev`). On a brand-new deployment the first collection starts as soon as you open the site and takes about a minute; after that the Worker updates on its own every hour. The pill in the header shows when data was last collected, and turns red with **Update failed** if something's wrong (see [Troubleshooting](#troubleshooting)).
+
+History builds up from the day you deploy: membership, donations and tracked wars start then (the clan's public war log fills in older war results). CWL shows from the next league week.
+
+### Variables and secrets
+
+| Name | Where to set it | Type | Required | Example / notes |
+|---|---|---|---|---|
+| `name` | `wrangler.toml` (top) | — | Yes | `my-clan-stats`. The Worker's name and its `workers.dev` address |
+| `CLAN_TAG` | `wrangler.toml` under `[vars]` | Text | Yes | `#2PYQ8LUV0`. Must include the `#` |
+| `COC_API_BASE` | `wrangler.toml` under `[vars]` | Text | Preset | `https://cocproxy.royaleapi.dev/v1`. Only change it if you run your own proxy |
+| `COC_API_TOKEN` | Cloudflare: Worker > **Settings > Variables and Secrets** | **Secret** | Yes | The Clash of Clans API token (IP `45.79.218.79` allowed) |
+| `DISCORD_CLIENT_ID` | Cloudflare, same place | Secret | For sign-in | Your Discord application's Client ID |
+| `DISCORD_CLIENT_SECRET` | Cloudflare, same place | Secret | For sign-in | Your Discord application's Client Secret |
+| `SITE_ORIGIN` | Cloudflare, same place | Text or Secret | For sign-in | `https://clash.example.com` (no trailing slash). The address people use to open the site |
+| `DISCORD_REDIRECT_URI` | Cloudflare, same place | Text | No | Instead of `SITE_ORIGIN`: the full callback URL |
+
+Values in `wrangler.toml` are public (they're in your repo) and are applied on every deploy, so a dashboard change to `CLAN_TAG` is overwritten by the next deploy: change it in the file. Secrets live only in Cloudflare and never go in the repo. From your own computer, `npx wrangler secret put COC_API_TOKEN` does the same as the dashboard (see [Deploying from your computer](#deploying-from-your-computer)).
+
+### Optional: custom domain
+Open the Worker > **Settings** > **Domains & Routes** > **Add** > **Custom domain** (e.g. `clash.example.com`). The domain's DNS must be on Cloudflare (adding a domain to Cloudflare is free). A custom domain also turns on the edge cache for the API, which keeps the free-tier database limits far away even with lots of visitors.
+
+### Optional: Sign in with Discord
+Without this the site works, but war plans and the blacklist stay hidden and the account page says "Sign-in isn't set up yet". No bot and no privileged intents are needed.
+1. Open [discord.com/developers/applications](https://discord.com/developers/applications) > **New Application**, give it a name members will recognise (it's shown on Discord's sign-in page).
+2. **OAuth2 > Redirects > Add Redirect**: `https://<your domain>/api/auth/discord/callback` (exactly; e.g. `https://clash.example.com/api/auth/discord/callback`, or your `workers.dev` address). Add `http://localhost:8787/api/auth/discord/callback` too if you want to sign in locally. **Save Changes**.
+3. On the same page copy the **Client ID**, and **Reset Secret** to get the **Client Secret** (it's shown once).
+4. Add `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN` to the Worker like the API key in step 4 (see the [table](#variables-and-secrets)). `SITE_ORIGIN` must match the redirect from step 2 exactly, minus `/api/auth/discord/callback`.
+
+Members then press **Sign in**, approve on Discord, and link their player once with the in-game API token (*Settings > More Settings > API Token*). Leaders and Co-Leaders get the war plan editor, the blacklist and its alerts. Details: [Accounts: security model](#accounts-security-model).
+
+If any of the three settings is missing (or the redirect isn't `https`, except on `localhost`), sign-in shows as not set up and `/api/auth/discord/*` answers `503`. If you open the site on another address (say `*.workers.dev` while `SITE_ORIGIN` is your custom domain), *Sign in* first moves you to `SITE_ORIGIN`.
+
+### Optional: Cloudflare Access for extra protection
+Not required. The dashboard is public by default, like a clan page on a stats site: it shows the clan's game data, while war plans and the blacklist already need a signed-in clan member. If you'd rather only your clan can open the site at all, put [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) in front of it. It's part of Cloudflare Zero Trust, free for up to 50 users.
+
+- **On the `workers.dev` address:** Worker > **Settings > Domains & Routes** > `workers.dev` > **Enable Cloudflare Access**, then **Manage Cloudflare Access** to choose who may in (e.g. a list of emails, or a login method like a one-time PIN by email, GitHub or Google).
+- **On a custom domain:** [Zero Trust dashboard](https://one.dash.cloudflare.com) > **Access** > **Applications** > **Add an application** > **Self-hosted**, with your domain (e.g. `clash.example.com`) and an **Allow** policy for the people you want.
+
+Tips:
+- Protect every address the site answers on. With a custom domain, either protect `workers.dev` too or turn it off (**Domains & Routes** > `workers.dev` > **Disable**), so nobody can go around Access. The same goes for **Preview URLs**.
+- The hourly data collection keeps working: it runs inside Cloudflare and doesn't go through Access.
+- Discord sign-in works behind Access: people pass Access first, then sign in with Discord as usual.
+
+### Keeping your fork up to date
+On GitHub, open your fork and click **Sync fork** > **Update branch** whenever this repository has changes you want. Cloudflare redeploys automatically. Your data stays in your D1 database and isn't touched by updates. If GitHub reports a conflict in `wrangler.toml`, keep your own `name` and `CLAN_TAG` lines and take the rest from upstream.
+
+### Deploying from your computer
+Instead of the Git integration, you can deploy with Node 18+:
+```bash
+npm install
+npx wrangler login
+npx wrangler secret put COC_API_TOKEN           # paste the token when prompted
+npx wrangler secret put DISCORD_CLIENT_ID       # optional: Sign in with Discord
+npx wrangler secret put DISCORD_CLIENT_SECRET
+npx wrangler secret put SITE_ORIGIN             # e.g. https://clash.example.com
+npm run deploy
+```
+
+### Troubleshooting
+Hover over the header's status pill (or open `/api/status`) to see why a collection failed. `/api/status` only gives a short reason (for API errors, the status code and the Clash of Clans `reason`, such as `CoC API 403 (accessDenied.invalidIp)`); the full message is in the Worker's logs.
+
+| Error | Fix |
+|---|---|
+| `COC_API_TOKEN secret is not set` | Add the secret under **Settings > Variables and Secrets** (not Build), then reload |
+| `accessDenied` / `accessDenied.invalidIp` | Allow IP `45.79.218.79` on your API key, or check that you pasted the whole token |
+| `clan not found` | Check `CLAN_TAG` in `wrangler.toml` (with the `#`) |
+| `CLAN_TAG is not set in wrangler.toml` | Set `CLAN_TAG` under `[vars]` in `wrangler.toml` |
+| Sign in says "isn't set up yet" | Add all three Discord settings, and check `SITE_ORIGIN` matches the Discord redirect |
+
+To change how often data is collected, edit `crons` in `wrangler.toml` (the full collection runs on the hour; the deadline windows are in `warDeadlineSoon` in `worker/collect.js`).
+
+## Try it locally with demo data
+See the whole dashboard on your own computer without an API key, using the made-up **Seeded Clan** from the screenshots:
+```bash
+npm install
+npm run demo        # fills a local database with demo data and starts http://localhost:8787
+```
+The demo data lives only in Wrangler's local database (`.wrangler/`); it never touches a deployed site. It covers about five months of roster history, 30-odd tracked wars plus a war in progress, a finished CWL week, ten raid weekends, three Clan Games and a few blacklist entries. The generator is [`scripts/demo-seed.mjs`](scripts/demo-seed.mjs).
+
+To work against your real clan instead:
+```bash
+cp .dev.vars.example .dev.vars             # add your token
+npm run dev                                # http://localhost:8787
+curl "http://localhost:8787/__scheduled"   # run the hourly job once
+```
+
+Sign-in works locally too: set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN=http://localhost:8787` in `.dev.vars` and add `http://localhost:8787/api/auth/discord/callback` as a redirect in the Discord application. Browsers treat `localhost` as secure, so the `Secure` cookies are accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
+
+## Feature details
 
 ### <img src="demo-images/icons/overview.svg" width="20" height="20" alt=""> Overview
 Headline numbers (members and 30-day change, recent form, all-time wins, capital gold), the current war with its prediction, recent results, the membership trend and the clan profile.
@@ -29,6 +227,8 @@ Regular wars (two attacks each) have a **war plan** on the war page, shared insi
 - change several members at once: tick them (the top box selects everyone who isn't opted out; Shift-click or the range picker selects a range), then **Move up/down by N** (each one's targets move N bases) or **Reset to mirror**. Anyone who'd land on a base held by someone not selected is left without one and named, so you can give them a target by hand. Two separate gaps take two moves (e.g. with #3 and #6 out: #4–#5 up 1, then #7 down up 2). Enemy bases nobody is attacking are listed in a table under the line-up
 
 The rules are fixed and always apply (there's nothing to set): your first attack goes on your own base; a base nobody is assigned to (opted out, or never given to anyone) is free for anyone at any time; once 8 hours or less are left, anyone may hit a base its assigned attacker hasn't attacked; a base its attacker hit without three stars may be cleaned up with a second attack; anything else is a violation. **Check violations** opens the report below for that war.
+
+![War plan](demo-images/war-plan.png)
 
 The card shows who saved the plan and when. If two people edit at once, the second save is refused ("Someone else saved this plan") and offers to load the latest version, so nobody overwrites a plan they haven't seen. Once a war has ended its plan is part of the record: only the **Leader** can still change it.
 
@@ -71,6 +271,7 @@ Pick a report, view it, export it to **Excel or PDF**. Exports are styled like t
 |---|---|
 | Member war performance | Attacks used/missed, usage %, stars, avg stars, 3-star rate, avg destruction, TH targeted, stars conceded. Filter by time range, war type, current/former members |
 | Clan war statistics | Record and win rate, star rate, wins/losses/draws by month, stars won per war, every war result |
+| Prediction track record | How the pre-war predictions of recent tracked wars compared with the results, with an accuracy score |
 | War plan violations | Every attack of one war (or the last 5, 10 or all tracked regular wars) checked against its war plan: on target, allowed (open base, free base or clean-up), violation or can't tell, plus missed attacks and opted-out members who attacked anyway. Per-member summary and the reason for each verdict. Wars without a saved plan use mirror with nobody opted out. Clan members only (signed in) |
 | CWL scorecard | The scorecard above, for any recorded season |
 | Membership | Members per day, weekly joins/departures, roster change log, tenure |
@@ -87,6 +288,8 @@ Pick a report, view it, export it to **Excel or PDF**. Exports are styled like t
 ### <img src="demo-images/icons/members.svg" width="20" height="20" alt=""> Members & player profiles
 Search, filter by role, sort, and look at the roster on any past date. Each player has a profile: tenure, war attacks and misses, average stars, capital gold, donations over time and every war attack, also exportable.
 
+![Members](demo-images/members.png)
+
 ![Player profile](demo-images/player.png)
 
 ### <img src="demo-images/icons/raids.svg" width="20" height="20" alt=""> Raids
@@ -98,6 +301,13 @@ Per-weekend player summary (attacks, capital gold, stars, damage), our raids on 
 Each Clan Games gets a page with every member's points, the clan total against the six reward tiers, who earned the bonus reward (4,000 points), who maxed out at 10,000 (extra points only add to the clan total) and who hasn't started, with Excel and PDF export. Past games stay selectable.
 
 The Clash of Clans API has no Clan Games endpoint (and no schedule), so points come from each player's **Games Champion** achievement, which counts every Clan Games point they have ever earned and only moves while Clan Games run. Every member is read every 6 hours, all month. The first time anyone's value rises, the games have started: each member's last reading from before then is their baseline, and members are read every 30 minutes. Once nobody's value has changed for 36 hours, the games are over. Points are the latest value minus the baseline, so no dates are assumed and points earned before the start was noticed still count. Members with no reading from before the start (joined during the games, or a deployment that began mid-games) are marked **Joined late**: points they earned before their first reading are missing. Points earned for another clan during the same games count too, since the achievement can't tell them apart.
+
+![Clan Games](demo-images/games.png)
+
+### Blacklist & alerts
+Leaders and Co-Leaders (signed in) keep a **blacklist** of players removed for breaking clan rules: search a tag (or paste the game's share link), check it's the right player, and add a reason. Whenever a blacklisted player is in the clan again (checked every 5 minutes while the list has entries, and at every hourly sync), an **alert** appears on the bell in the header for every Leader and Co-Leader, and stays until someone marks it handled, even if the player has left again. The list and its alerts are visible only to Leaders and Co-Leaders, and new accounts wait an hour before they can change it, like war plans.
+
+![Blacklist](demo-images/blacklist.png)
 
 ### <img src="demo-images/icons/mobile.svg" width="20" height="20" alt=""> Mobile, light/dark and accessibility
 - Bottom tab bar on phones; on desktop a rail of square icon buttons down the left. Pages with several views (CWL, Raids, a war's line-up) switch between them with a sub-menu centred above the view
@@ -119,7 +329,7 @@ Members sign in with **Discord** (**Sign in** in the header) so Leaders and Co-L
 
 After that, signing in is one trip to Discord. Each Discord account links one player and each player one Discord account; linking a player that is linked to another Discord account moves it (the API token proves the player is yours) and signs the other account out. The account page has **Sign out**, **Sign out everywhere** and **Unlink Discord**.
 
-Sign-in needs a small Discord application: see [Setup, step 3](#3-sign-in-with-discord-optional). See [Accounts: security model](#accounts-security-model) for the details.
+Sign-in needs a small Discord application: see [Optional: Sign in with Discord](#optional-sign-in-with-discord). See [Accounts: security model](#accounts-security-model) for the details.
 
 ## How it works
 
@@ -153,76 +363,8 @@ Setup is zero-config on the database side: `wrangler deploy` creates the D1 data
 - wars are sent as stored, without decoding and re-encoding them; for other clans' CWL wars only the scores are kept
 - donation history covers at most the last 400 days per request
 
-## Setup
-
-Requires a free Cloudflare account. Node 18+ if deploying from your own machine.
-
-### 1. Clash of Clans API key
-Create a key at [developer.clashofclans.com](https://developer.clashofclans.com) with the IP **45.79.218.79** allowed. That's the [RoyaleAPI proxy](https://docs.royaleapi.com/proxy.html); Cloudflare Workers don't have a fixed IP, so the proxy is what makes the key work.
-
-### 2. Configure
-In `wrangler.toml`, set:
-- `name`: the name of your Cloudflare Worker
-- `CLAN_TAG`: your clan tag, including the `#`
-
-### 3. Sign in with Discord (optional)
-Without this the site works, but the account page says "Sign-in isn't set up yet" (and war plans stay hidden). No bot and no privileged intents are needed.
-1. Open [discord.com/developers/applications](https://discord.com/developers/applications) > **New Application**, give it a name members will recognise (it's shown on Discord's sign-in page).
-2. **OAuth2 > Redirects > Add Redirect**: `https://<your domain>/api/auth/discord/callback` (exactly; e.g. `https://clash.example.com/api/auth/discord/callback`). Add `http://localhost:8787/api/auth/discord/callback` too if you want to sign in locally. **Save Changes**.
-3. On the same page copy the **Client ID**, and **Reset Secret** to get the **Client Secret** (it's shown once).
-4. Give the Worker three settings, as secrets (step 4 shows where), never in `wrangler.toml` or the repo:
-   - `DISCORD_CLIENT_ID`: the Client ID. It isn't really secret (it's in the Discord sign-in URL everyone sees), but keeping it out of the repo means a fork doesn't sign in to your app.
-   - `DISCORD_CLIENT_SECRET`: the Client Secret.
-   - `SITE_ORIGIN`: your site's address, e.g. `https://clash.example.com` (no trailing slash). The Worker builds the redirect from it (`SITE_ORIGIN` + `/api/auth/discord/callback`) and never from the request's `Host`, so it must match the redirect added in step 2 exactly. It isn't secret, so a *Text* variable works as well. (`DISCORD_REDIRECT_URI` can be set instead to give the full redirect URL.)
-
-If any of the three is missing (or the redirect isn't `https`, except on `localhost`), sign-in is shown as not set up and `/api/auth/discord/*` answers `503`. If you open the site on another address (say `*.workers.dev` while `SITE_ORIGIN` is your custom domain), *Sign in* first moves you to `SITE_ORIGIN` (in current browsers to its account page, where you press *Sign in* once more: a sign-in can only start from a page on its own site).
-
-### 4. Deploy
-
-**Option A: from GitHub (auto-deploys on every push)**
-1. Cloudflare dashboard > **Workers & Pages > Create > Import a repository** > pick this repo. Keep the deploy command `npx wrangler deploy`.
-2. Add the API token as a **runtime** secret: open the Worker > **Settings > Variables and Secrets > Add** > Type **Secret**, name `COC_API_TOKEN`, paste the token, **Deploy**. Add `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN` the same way (step 3). `keep_vars = true` in `wrangler.toml` keeps them across deploys.
-
-> [!WARNING]
-> Don't use the **Variables and secrets** box inside **Settings > Build**. Those are only available while building; the running Worker can't see them, and the site will report "COC_API_TOKEN secret is not set".
-
-**Option B: from your machine**
-```bash
-npm install
-npx wrangler login
-npx wrangler secret put COC_API_TOKEN    # paste the token when prompted
-npx wrangler secret put DISCORD_CLIENT_ID       # optional: Sign in with Discord (step 3)
-npx wrangler secret put DISCORD_CLIENT_SECRET
-npx wrangler secret put SITE_ORIGIN             # e.g. https://clash.example.com
-npm run deploy
-```
-
-### 5. Custom domain (optional)
-Open the Worker > **Settings > Domains & Routes > Add > Custom domain** (e.g. `clash.example.com`). The domain's DNS must be on Cloudflare. The API's edge cache needs a custom domain (Cloudflare's Cache API has no effect on `workers.dev`), so use one if the site gets a lot of visits.
-
-### Checking it works
-Open the site. The header shows when data was last collected, and turns red with **Update failed** if collection is failing; hover over it (or open `/api/status`) to see the error. `/api/status` only gives a short reason (for API errors, the status code and the Clash of Clans `reason`, such as `CoC API 403 (accessDenied.invalidIp)`); the full message is in the Worker's logs:
-
-| Error | Fix |
-|---|---|
-| `COC_API_TOKEN secret is not set` | Add the secret under **Settings > Variables and Secrets** (not Build) |
-| `accessDenied` / `accessDenied.invalidIp` | Allow IP `45.79.218.79` on your API key, or check the token |
-| `clan not found` | Check `CLAN_TAG` in `wrangler.toml` |
-
-To change how often data is collected, edit `crons` in `wrangler.toml` (the full collection runs on the hour; the deadline windows are in `warDeadlineSoon` in `worker/collect.js`).
-
-## Local development
-```bash
-cp .dev.vars.example .dev.vars             # add your token
-npm install
-npm run dev                                # http://localhost:8787
-curl "http://localhost:8787/__scheduled"   # run the hourly job once
-```
-
-Sign-in works locally too: set `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `SITE_ORIGIN=http://localhost:8787` in `.dev.vars` and add `http://localhost:8787/api/auth/discord/callback` as a redirect in the Discord application. Browsers treat `localhost` as secure, so the `Secure` cookies are accepted over plain `http://localhost`. Use `localhost` rather than a LAN IP.
-
 ## Accounts: security model
-Accounts need the three Discord settings from [Setup, step 3](#3-sign-in-with-discord-optional) and otherwise the same `COC_API_TOKEN` and `CLAN_TAG`. The Worker creates its tables itself. Nothing secret is in the repo, and no passwords or emails exist anywhere: sessions are random values stored only as SHA-256 hashes, and neither a sign-in in progress nor a link ticket is stored at all (each travels in an encrypted cookie, below), so **a Discord account that signs in but never links a player leaves nothing in the database except the rate-limit counters** (keyed by HMAC, deleted within about an hour). The three keys the Worker needs (one to seal each of those two cookies, and one to key the rate-limit counters) are derived with HKDF from `DISCORD_CLIENT_SECRET` (the counters fall back to `COC_API_TOKEN`), each with its own fixed label, so there is no extra secret to set. Resetting the Discord client secret cancels sign-ins and links in progress (their cookies can no longer be opened; you just sign in again) and starts the counters afresh; nothing else changes.
+Accounts need the three Discord settings from [Optional: Sign in with Discord](#optional-sign-in-with-discord) and otherwise the same `COC_API_TOKEN` and `CLAN_TAG`. The Worker creates its tables itself. Nothing secret is in the repo, and no passwords or emails exist anywhere: sessions are random values stored only as SHA-256 hashes, and neither a sign-in in progress nor a link ticket is stored at all (each travels in an encrypted cookie, below), so **a Discord account that signs in but never links a player leaves nothing in the database except the rate-limit counters** (keyed by HMAC, deleted within about an hour). The three keys the Worker needs (one to seal each of those two cookies, and one to key the rate-limit counters) are derived with HKDF from `DISCORD_CLIENT_SECRET` (the counters fall back to `COC_API_TOKEN`), each with its own fixed label, so there is no extra secret to set. Resetting the Discord client secret cancels sign-ins and links in progress (their cookies can no longer be opened; you just sign in again) and starts the counters afresh; nothing else changes.
 
 **Who proves what.**
 - **Discord proves the Discord account.** Signing in is Discord's OAuth2 authorization code flow with PKCE (`S256`), asking only for the `identify` scope. Discord's access token is used once, to read the user id and name from `/users/@me`, and then dropped: it is never stored or logged (no refresh token is kept either).
@@ -304,6 +446,11 @@ Front-end code sends state-changing requests with `apiPost()` from `public/js/st
 | `GET /api/war-plans/:id` | One war's plan (`null` if none is saved) and the default rules. Signed-in clan members only |
 | `PUT /api/war-plans/:id` | Save a regular war's plan: `{ strategy: "mirror" \| "custom", optedOut: [tag], assignments: { memberTag: [enemyTag] }, rules: { openHoursLeft, cleanupSecondAttackOnly }, expectedUpdatedAt }`. Signed-in Leaders and Co-Leaders only, and only the Leader once the war has ended; every tag must be in that war, each enemy base can be assigned once. `expectedUpdatedAt` is the `updatedAt` of the plan you loaded (`null` if there was none); if someone saved since, the answer is `409`. Returns the plan with `updatedAt` and `updatedBy: { tag, name }` |
 | `PUT /api/war-plans/defaults` | Save the default rules: `{ rules: { ... } }`. Leaders and Co-Leaders only. Wars that have already ended keep the rules they had |
+| `GET /api/blacklist` | Blacklist entries and alerts. Signed-in Leaders and Co-Leaders only |
+| `GET /api/blacklist/lookup/:tag` | Who a tag is (name, Town Hall, clan), from the Clash of Clans API, cached and rate-limited. Leaders and Co-Leaders only |
+| `PUT /api/blacklist/:tag` | Add or edit an entry with its reason. Leaders and Co-Leaders only |
+| `DELETE /api/blacklist/:tag` | Remove an entry. Leaders and Co-Leaders only |
+| `POST /api/blacklist/alerts/:id/handled` | Mark an alert handled (clears it for everyone). Leaders and Co-Leaders only |
 | `GET /api/auth/me` | `{ user: { tag, name, role }, discordUsername, signIn }` for the signed-in user (current role), or `{ user: null, signIn, link? }`: `signIn` is `false` when Discord sign-in isn't set up; `link: { discordUsername, expiresIn }` while a Discord sign-in waits for a player to be linked. Never cached |
 | `GET /api/auth/discord/start?return=#/route` | Browser navigation: `302` to Discord (state + PKCE, `identify` scope, sealed `__Host-oauth` cookie; nothing stored). `503` page when sign-in isn't set up; empty `403` for non-navigation requests (`Sec-Fetch-Dest` other than `document`), `302` to `#/account` for navigations from other sites |
 | `GET /api/auth/discord/callback` | Discord's redirect target: signs in (`302` back to the `return` route), starts the link step (`302` to `#/account`), or, after a refused `prompt=none`, `302` back to Discord's consent screen once. `400` page for a missing, forged, expired or mismatched state, `429` page over the sign-in limits, `502`/`504` when Discord fails (including a replayed code) |
@@ -323,5 +470,7 @@ public/       Static dashboard (HTML, CSS, JS modules; no build step)
   privacy.html, terms.html  Privacy Policy and Terms of Service (/privacy, /terms)
 worker/       Cloudflare Worker: API, scheduled collector, D1 schema
   auth.js     Clan accounts: Sign in with Discord, player linking, sessions, current-role checks
+scripts/     demo-seed.mjs: demo data ("Seeded Clan") for the local database (npm run demo)
+demo-images/ README screenshots (demo data)
 wrangler.toml Worker name, clan tag, cron schedule, D1 binding
 ```
