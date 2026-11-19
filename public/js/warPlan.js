@@ -274,3 +274,53 @@ export function classifyWar(war, plan, { now = Date.now() } = {}) {
     });
     return { owners, targets, rows, members, hasTimeline, ended };
 }
+
+/** "a", "a and b", "a, b, and c". */
+const listText = (xs) => xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')}, and ${xs.at(-1)}`;
+
+/** "hit your mirror", "hit 2 down", "hit 1 up": a target `k` map positions below the attacker's own. */
+export const offsetText = (k) => k === 0 ? 'hit your mirror' : `hit ${Math.abs(k)} ${k > 0 ? 'down' : 'up'}`;
+
+/**
+ * The plan as one paragraph to paste into the clan chat, e.g.
+ * "Clan War plan: Ann takes enemy #22, Bo takes enemies #24 and #25. Everyone else, hit 2 down, then clean up following the pinned rules."
+ * Members sharing the most common shift from their own position are "everyone else";
+ * anyone else is named with their bases.
+ */
+export function planMessage(war, plan) {
+    const owners = baseOwners(war, plan);
+    const targets = targetsByAttacker(owners);
+    const enemyPos = new Map(war.opponent.members.map(e => [e.tag, e.mapPosition]));
+    const out = new Set(plan.optedOut);
+    const ours = byPos(war.clan.members);
+    const active = ours.filter(m => !out.has(m.tag));
+    const posOf = (m) => (targets.get(m.tag) || []).map(t => enemyPos.get(t)).sort((a, b) => a - b);
+
+    // The shift most members follow (ties: mirror first, then the smallest shift).
+    const shifts = new Map();
+    for (const m of active) {
+        const p = posOf(m);
+        if (p.length === 1) shifts.set(p[0] - m.mapPosition, (shifts.get(p[0] - m.mapPosition) || 0) + 1);
+    }
+    const [common] = [...shifts].sort((a, b) => b[1] - a[1] || Math.abs(a[0]) - Math.abs(b[0]) || b[0] - a[0])[0] || [0];
+    const follows = (m) => { const p = posOf(m); return p.length === 1 && p[0] - m.mapPosition === common; };
+    const followers = active.filter(follows);
+    // A shared shift is only worth naming when at least two members follow it.
+    const useCommon = followers.length >= 2 || (followers.length === active.length && followers.length > 0);
+
+    const named = active.filter(m => !useCommon || !follows(m)).map(m => {
+        const p = posOf(m);
+        if (!p.length) return `${m.name} has no assigned base`;
+        return `${m.name} takes ${p.length === 1 ? 'enemy' : 'enemies'} ${listText(p.map(x => `#${x}`))}`;
+    });
+    const sitting = ours.filter(m => out.has(m.tag)).map(m => m.name);
+    const free = byPos(war.opponent.members).filter(e => !owners.get(e.tag)).map(e => `#${e.mapPosition}`);
+
+    const parts = [];
+    if (named.length) parts.push(`${listText(named)}.`);
+    if (sitting.length) parts.push(`${listText(sitting)} ${sitting.length === 1 ? 'is' : 'are'} sitting this war out.`);
+    if (free.length) parts.push(`${free.length === 1 ? 'Enemy' : 'Enemies'} ${listText(free)} ${free.length === 1 ? 'has' : 'have'} no assigned attacker, so anyone can hit ${free.length === 1 ? 'it' : 'them'}.`);
+    if (useCommon) parts.push(`${named.length || sitting.length ? 'Everyone else' : 'Everyone'}, ${offsetText(common)}, then clean up following the pinned rules.`);
+    else parts.push('Then clean up following the pinned rules.');
+    return `Clan War plan: ${parts.join(' ')}`;
+}

@@ -6,7 +6,8 @@
  */
 import { store, saveWarPlan, loadWarPlans, reloadWarPlan } from '../store.js';
 import { esc, warPhase, timeAgo, fmtDate, parseCoc } from '../util.js';
-import { effectivePlan, baseOwners, mirrorOwners, moveSelected, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, byPos, MAX_TARGETS } from '../warPlan.js';
+import { effectivePlan, baseOwners, moveSelected, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, planMessage, byPos, MAX_TARGETS } from '../warPlan.js';
+import { memberOdds } from '../predict.js';
 
 /** New sign-ups wait this long before editing (matches NEW_LINK_WAIT in worker/plans.js). */
 const NEW_LINK_WAIT = 60 * 60_000;
@@ -53,6 +54,26 @@ export function mountPlanCard(root, war) {
     const ours = byPos(war.clan.members), theirs = byPos(war.opponent.members);
     const enemy = new Map(theirs.map(e => [e.tag, e]));
     const member = new Map(ours.map(m => [m.tag, m]));
+    // Each member's chances against each enemy base, from the war predictor's member model.
+    let odds = null;
+    try { odds = memberOdds(war); } catch (err) { console.warn('War plan odds unavailable', err); }
+    /** How hard enemy base `e` is for member `m`: a label, a tone and the numbers behind it. */
+    const fit = (m, e) => {
+        const shift = e.mapPosition - m.mapPosition;
+        const where = shift === 0 ? 'mirror' : `${Math.abs(shift)} ${shift > 0 ? 'down' : 'up'}`;
+        const d = m.townhallLevel - e.townhallLevel;
+        const th = `TH${e.townhallLevel}${d === 0 ? ' (same)' : ` (${Math.abs(d)} ${d > 0 ? 'below' : 'above'} TH${m.townhallLevel})`}`;
+        const best = e.bestOpponentAttack;
+        const taken = best ? (best.stars === 3 ? 'already 3★' : `${best.stars}★ ${best.destructionPercentage}% so far`) : '';
+        const o = odds?.(m.tag, m.townhallLevel, e.townhallLevel);
+        if (!o) {
+            const [label, tone] = d >= 0 ? ['Fair', 'prep'] : d === -1 ? ['Tough', 'warn'] : ['Too tough', 'loss'];
+            return { label, tone, where, th, taken, odds: '' };
+        }
+        const [label, tone] = o.p3 >= 0.6 ? ['Easy', 'win'] : o.p3 >= 0.3 ? ['Fair', 'prep'] : o.mu >= 1.8 ? ['Tough', 'warn'] : ['Too tough', 'loss'];
+        return { label, tone, where, th, taken, odds: `${Math.round(o.p3 * 100)}% 3★ · ~${o.mu.toFixed(1)}★ avg`, attacks: o.attacks };
+    };
+    const fitTitle = (f) => f.odds ? `Chances from ${f.attacks ? `${f.attacks} tracked attack${f.attacks === 1 ? '' : 's'} by this member` : 'the clan average (no tracked attacks yet)'} and the Town Hall gap.` : 'Based on the Town Hall gap only.';
     // Plans of ended wars: only the Leader may change them (the Worker enforces it too).
     const ended = () => ['ended', 'unconfirmed'].includes(warPhase(war));
     const role = () => store.session?.role;
@@ -99,14 +120,22 @@ export function mountPlanCard(root, war) {
         dirty = true;
         draw(focus);
     };
-    const reset = (plan) => { draft = plan; owners = baseOwners(war, draft); };
+    let message = null;   // the clan-chat message as edited here (null: generated)
+    const reset = (plan) => { draft = plan; owners = baseOwners(war, draft); message = null; };
 
 
     /** A chosen target in a member's Targets field; editors get an × to remove it. */
-    const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel}">
+    const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel} · ${esc(fit(m, e).label)}">
+            <span class="tf-dot ${fit(m, e).tone}" aria-hidden="true"></span>
             <span class="tf-chip-text">#${e.mapPosition} ${esc(e.name)}</span>
             ${editing ? `<button type="button" class="tf-remove" data-remove="${esc(e.tag)}" data-member="${esc(m.tag)}" aria-label="Remove #${e.mapPosition} ${esc(e.name)} from ${esc(m.name)}">×</button>` : ''}
         </span>`;
+
+    /** One line per target: how hard it is and why. */
+    const fitLines = (m, mine) => mine.length ? `<ul class="tf-fits">${mine.map(e => {
+        const f = fit(m, e);
+        return `<li title="${esc(fitTitle(f))}"><span class="badge ${f.tone}">${f.label}</span><span><b>#${e.mapPosition}</b> · ${esc([f.th, f.where, f.odds, f.taken].filter(Boolean).join(' · '))}</span></li>`;
+    }).join('')}</ul>` : '';
 
     const active = () => ours.filter(m => !draft.optedOut.includes(m.tag));
     const nameList = (tags) => tags.map(t => { const m = member.get(t); return `#${m.mapPosition} ${m.name}`; }).join(', ');
@@ -145,7 +174,7 @@ export function mountPlanCard(root, war) {
             const mine = (targets.get(m.tag) || []).map(t => enemy.get(t)).sort((a, b) => a.mapPosition - b.mapPosition);
             const isOut = out.has(m.tag);
             const optCell = editing
-                ? `<input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''} aria-label="${esc(m.name)} opted out">`
+                ? `<label class="plan-opt"><input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''} aria-label="${esc(m.name)} opted out"><span class="plan-m-label" aria-hidden="true">Out</span></label>`
                 : isOut ? '<span class="badge warn">Opted out</span>' : '<span class="muted">—</span>';
             const canAdd = editing && !isOut && mine.length < MAX_TARGETS && free.length;
             const field = isOut ? '<span class="muted">Sitting out</span>'
@@ -153,18 +182,18 @@ export function mountPlanCard(root, war) {
                     ${mine.map(e => targetChip(m, e, editing)).join('')}
                     ${!mine.length && !canAdd ? '<span class="down">No target</span>' : ''}
                     ${canAdd ? `<button type="button" class="tf-add" data-tf-open="${esc(m.tag)}" aria-haspopup="listbox" aria-expanded="${menuFor === m.tag}" aria-label="Add a target for #${m.mapPosition} ${esc(m.name)}">+ Add target</button>` : ''}
-                </div>`;
+                </div>${fitLines(m, mine)}`;
             const selCell = editing ? `<td class="center"><input type="checkbox" class="check-input" data-sel="${esc(m.tag)}" ${selected.has(m.tag) && !isOut ? 'checked' : ''} ${isOut ? 'disabled' : ''} aria-label="Select #${m.mapPosition} ${esc(m.name)}"></td>` : '';
             return `<tr class="${isOut ? 'plan-out' : ''}${selected.has(m.tag) && !isOut ? ' plan-sel' : ''}">
                 ${selCell}
                 <td class="num">${m.mapPosition}</td>
                 <td class="name">${esc(m.name)}</td>
-                <td class="num">${m.townhallLevel}</td>
-                <td class="center">${optCell}</td>
+                <td class="num plan-th">${m.townhallLevel}</td>
+                <td class="center plan-optcell">${optCell}</td>
                 <td class="plan-targets">${field}</td>
             </tr>`;
         }).join('');
-        return `<div class="table-wrap" data-plan-scroll><table class="table plan-table">
+        return `<div class="table-wrap" data-plan-scroll><table class="table plan-table${editing ? ' editing' : ''}">
                 <caption class="sr-only">Our line-up and each member's targets</caption>
                 <thead><tr>${editing ? (() => {
                     const n = active().filter(m => selected.has(m.tag)).length, all = active().length;
@@ -202,7 +231,7 @@ export function mountPlanCard(root, war) {
     };
     /** Under the button, or above it when there isn't room; kept on screen. */
     const place = (btn) => {
-        const r = btn.getBoundingClientRect(), w = Math.min(300, innerWidth - 16);
+        const r = btn.getBoundingClientRect(), w = Math.min(360, innerWidth - 16);
         menu.style.width = `${w}px`;
         menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
         const h = menu.offsetHeight, below = innerHeight - r.bottom - 8;
@@ -214,12 +243,21 @@ export function mountPlanCard(root, war) {
         menuFor = m.tag;
         btn.setAttribute('aria-expanded', 'true');
         menu.setAttribute('aria-label', `Unassigned bases for #${m.mapPosition} ${m.name}`);
-        menu.innerHTML = free.map(e => `<button type="button" role="option" class="tf-option" data-choose="${esc(e.tag)}">
-                <span class="tf-opt-pos">#${e.mapPosition}</span><span class="tf-opt-name">${esc(e.name)}</span><span class="tf-opt-th">TH${e.townhallLevel}</span>
-            </button>`).join('');
+        menu.innerHTML = free.map(e => {
+            const f = fit(m, e);
+            return `<button type="button" role="option" class="tf-option" data-choose="${esc(e.tag)}" title="${esc(fitTitle(f))}">
+                <span class="tf-opt-pos">#${e.mapPosition}</span>
+                <span class="tf-opt-main"><span class="tf-opt-name">${esc(e.name)}</span><span class="tf-opt-sub">${esc([`TH${e.townhallLevel}`, f.where, f.odds, f.taken].filter(Boolean).join(' · '))}</span></span>
+                <span class="badge ${f.tone}">${f.label}</span>
+            </button>`;
+        }).join('');
         menu.hidden = false;
         place(btn);
-        menu.querySelector('.tf-option')?.focus();
+        // Start on the free base closest to the member's own position.
+        const near = free.reduce((a, e) => Math.abs(e.mapPosition - m.mapPosition) < Math.abs(a.mapPosition - m.mapPosition) ? e : a, free[0]);
+        const opt = near && menu.querySelector(`[data-choose="${near.tag}"]`);
+        opt?.focus({ preventScroll: true });
+        if (opt) menu.scrollTop = Math.max(0, opt.offsetTop - 4);
     };
     menu.addEventListener('click', (e) => {
         const opt = e.target.closest('[data-choose]');
@@ -257,18 +295,44 @@ export function mountPlanCard(root, war) {
         removeEventListener('resize', onMove);
     };
 
+    /** The saved plan as one paragraph for the clan chat, editable before copying. */
+    const messageBox = () => {
+        const stored = store.warPlans.plans[war.id];
+        if (!stored || stored.frozen || ended()) return '';
+        if (dirty) return '<p class="note">Save the plan to get a message for the clan chat.</p>';
+        const text = message ?? planMessage(war, draft);
+        return `<div class="plan-msg">
+            <label class="plan-msg-title" for="plan-msg-${esc(war.id)}">Message for the clan chat</label>
+            <textarea class="input plan-msg-text" id="plan-msg-${esc(war.id)}" rows="4" data-plan-msg spellcheck="false">${esc(text)}</textarea>
+            <div class="row-wrap">
+                <button type="button" class="btn btn-primary" data-plan-act="copy">Copy message</button>
+                <button type="button" class="btn" data-plan-act="msgReset" ${message == null ? 'hidden' : ''}>Reset text</button>
+            </div>
+        </div>`;
+    };
+
+    /** The message box grows to show the whole paragraph. */
+    const fitMessage = () => {
+        const box = card.querySelector('[data-plan-msg]');
+        if (box) { box.style.height = 'auto'; box.style.height = `${box.scrollHeight + 2}px`; }
+    };
+
     const draw = (focus) => {
         if (!card.isConnected) { stopWatching(); return; }
         closeMenu(false);
+        // Re-rendering would jump the table back to its left edge and move the page; keep both.
+        const sx = card.querySelector('[data-plan-scroll]')?.scrollLeft || 0;
+        const y = scrollY;
         const editing = canEdit();
         $('[data-plan-sub]').textContent = planSummary(war, draft);
         $('[data-plan-body]').innerHTML = `
             ${savedNote()}
+            ${messageBox()}
             <details class="disclosure" data-plan-details ${open ? 'open' : ''}>
                 <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
                     ${editing ? `
-                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each).</p>
+                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” is rated Easy, Fair, Tough or Too tough for that member, from their past war attacks and the Town Hall gap, with their chance of three stars.</p>
                         ${bulkBar()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
@@ -284,11 +348,22 @@ export function mountPlanCard(root, war) {
         // Some but not all selected: show the top box as partly ticked.
         const all = card.querySelector('[data-sel-all]');
         if (all) all.indeterminate = all.hasAttribute('data-mixed');
-        if (focus) card.querySelector(focus)?.focus();
+        fitMessage();
+        const wrap = card.querySelector('[data-plan-scroll]');
+        if (wrap) wrap.scrollLeft = sx;
+        if (focus) card.querySelector(focus)?.focus({ preventScroll: true });
+        if (scrollY !== y) scrollTo(scrollX, y);
     };
 
     // All controls are re-rendered on change, so listen once on the card.
     card.addEventListener('toggle', (e) => { if (e.target.matches('[data-plan-details]')) open = e.target.open; }, true);
+    card.addEventListener('input', (e) => {
+        if (!e.target.matches('[data-plan-msg]')) return;
+        message = e.target.value;
+        fitMessage();
+        const undo = card.querySelector('[data-plan-act="msgReset"]');
+        if (undo) undo.hidden = false;
+    });
     card.addEventListener('change', (e) => {
         const t = e.target;
         if (t.dataset.opt) {
@@ -355,6 +430,24 @@ export function mountPlanCard(root, war) {
             commit(`[data-plan-act="${act}"]`);
             setStatus(missed.length ? `${label}. No free base for ${nameList(missed)}: give them one with “+ Add target”. Not saved yet.` : `${label}. Not saved yet.`, missed.length ? 'down' : '');
         };
+        if (act === 'copy') {
+            const box = card.querySelector('[data-plan-msg]');
+            const text = box.value;
+            try {
+                await navigator.clipboard.writeText(text);
+            } catch {
+                // Older browsers or no clipboard permission: copy the selected text instead.
+                box.select();
+                if (!document.execCommand?.('copy')) { setStatus('Couldn\'t copy automatically. The message is selected: copy it from there.', 'down'); return; }
+            }
+            setStatus('Message copied. Paste it into the clan chat.', 'up');
+            return;
+        }
+        if (act === 'msgReset') {
+            message = null;
+            draw('[data-plan-act="copy"]');
+            return;
+        }
         if (act === 'range') {
             const [a, b] = ['from', 'to'].map(k => Number(card.querySelector(`[data-range="${k}"]`).value)).sort((x, y) => x - y);
             for (const m of active()) if (m.mapPosition >= a && m.mapPosition <= b) selected.add(m.tag);
@@ -381,8 +474,9 @@ export function mountPlanCard(root, war) {
                 const saved = await saveWarPlan(war.id, { strategy, optedOut, assignments, rules: draft.rules });
                 reset(effectivePlan(saved, store.warPlans.defaults));
                 dirty = false;
-                setStatus('Plan saved for the whole clan.', 'up');
+                setStatus('Plan saved for the whole clan. Copy the message above for the clan chat.', 'up');
                 draw(`[data-plan-act="${act}"]`);
+                card.querySelector('.plan-msg')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             } catch (err) {
                 const why = err.status === 401 ? 'you are signed out. Sign in again and retry.' : err.message;
                 setStatus(`Not saved: ${why}`, 'down');

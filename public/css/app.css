@@ -619,7 +619,24 @@ details.disclosure > div { padding-bottom: 14px; }
 .tf-option:hover, .tf-option:focus-visible { background: var(--surface-2); }
 .tf-opt-pos { font-weight: 700; color: var(--muted); }
 .tf-opt-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tf-opt-th { font-size: 12px; color: var(--muted); }
+.tf-opt-main { display: flex; flex-direction: column; min-width: 0; }
+.tf-opt-sub { font-size: 12px; line-height: 1.35; color: var(--muted); }
+.tf-option .badge { flex: none; }
+/* How hard a target is: a dot on the chip and a line under the field. */
+.tf-dot { flex: none; width: 8px; height: 8px; margin-right: 4px; border-radius: 50%; background: var(--muted); }
+.tf-dot.win { background: var(--good); }
+.tf-dot.prep { background: var(--info); }
+.tf-dot.warn { background: var(--warn); }
+.tf-dot.loss { background: var(--bad); }
+.tf-fits { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.tf-fits li { display: flex; align-items: baseline; gap: 6px; line-height: 1.4; }
+.tf-fits .badge { flex: none; font-size: 11px; padding: 1px 7px; }
+.plan-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.plan-m-label { display: none; font-size: 12px; color: var(--muted); }
+/* Clan-chat message for the saved plan. */
+.plan-msg { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.plan-msg-title { font-size: 13px; font-weight: 700; color: var(--text); }
+.plan-msg-text { height: auto; min-height: 96px; padding: 10px 12px; line-height: 1.45; resize: vertical; font-family: inherit; color: var(--text); width: 100%; }
 .plan-bulk { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 .plan-bulk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plan-bulk-count { font-size: 14px; color: var(--text-2); margin-right: auto; }
@@ -639,6 +656,21 @@ details.disclosure > div { padding-bottom: 14px; }
     .plan-bulk-range .btn { margin-left: auto; }
     .plan-bulk-row .btn-sm { flex: 1 1 calc(50% - 4px); }
     .plan-bulk-range .btn-sm { flex: 0 0 auto; }
+    /* Phones: each member is a card (position, name, TH, opted out) with targets below, no sideways scroll. */
+    .plan-table thead { display: none; }
+    .plan-table, .plan-table tbody { display: block; }
+    .plan-table tr { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+    .plan-table.editing tr { grid-template-columns: 24px 30px minmax(0, 1fr) auto auto; }
+    .plan-table tbody tr:last-child { border-bottom: 0; }
+    .plan-table td { padding: 0; border: 0; }
+    .plan-table td.num { text-align: left; }
+    .plan-table td.plan-th { color: var(--text-2); font-size: 13px; }
+    .plan-table td.plan-th::before { content: "TH"; }
+    .plan-table td.plan-targets { grid-column: 1 / -1; min-width: 0; padding-top: 8px; }
+    .plan-table tbody tr.plan-sel { background: var(--accent-bg); }
+    .plan-m-label { display: inline; }
+    .tf-chip { max-width: 100%; }
+    .plan-msg-text { font-size: 16px; }
 }
 .plan-status:empty { display: none; }
 .plan-status { margin-top: 10px; }

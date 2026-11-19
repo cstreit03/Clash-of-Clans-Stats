@@ -670,3 +670,30 @@ export async function predictionTimeline(war, allWars, { sims = 400, maxPoints =
     }
     return points;
 }
+
+/**
+ * How each of our members is likely to do against each enemy base in `war`,
+ * from the same member model the predictor uses (clan level from the war log,
+ * each member's tracked attacks relative to it, refined by attacks in this war).
+ * Returns (memberTag, ourTh, enemyTh) -> { mu, p3, d, attacks }: expected stars,
+ * chance of three stars, Town Hall gap (ours - theirs) and tracked attacks behind it.
+ */
+export function memberOdds(war, allWars = store.wars || [], warlog = store.history?.warlog || []) {
+    const model = remember(`odds:${war.id}:${dataKey(allWars, warlog)}`, () => {
+        const prior = allWars.filter(w => w.id !== war.id && w.startTime < war.startTime);
+        const ours = ourMemberModel(prior, ourWarLogSummary(warlog.filter(e => e.endTime < war.startTime)));
+        const counts = new Map();
+        for (const w of prior) for (const m of w.clan.members || []) counts.set(m.tag, (counts.get(m.tag) || 0) + (m.attacks || []).length);
+        return { ours, counts };
+    });
+    const thOf = new Map(war.opponent.members.map(m => [m.tag, m.townhallLevel]));
+    const own = new Map(war.clan.members.map(m => [m.tag,
+        (m.attacks || []).map(a => ({ stars: a.stars, d: m.townhallLevel - (thOf.get(a.defenderTag) ?? m.townhallLevel) }))]));
+    return (tag, th, enemyTh) => {
+        let skill = clampSkill(model.ours.clanSkill + model.ours.relative(tag));
+        const atks = own.get(tag) || [];
+        if (atks.length) skill = clampSkill(skill + (neutralStars(atks) - skill) * atks.length / (atks.length + SHRINK));
+        const d = th - enemyTh, mu = matchupSkill(skill, d);
+        return { mu, p3: starDist(mu)[3], d, attacks: (model.counts.get(tag) || 0) + atks.length };
+    };
+}
