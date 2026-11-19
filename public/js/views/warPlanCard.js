@@ -68,10 +68,10 @@ export function mountPlanCard(root, war) {
         const o = odds?.(m.tag, m.townhallLevel, e.townhallLevel);
         if (!o) {
             const [label, tone] = d >= 0 ? ['Fair', 'prep'] : d === -1 ? ['Tough', 'warn'] : ['Too tough', 'loss'];
-            return { label, tone, where, th, taken, odds: '' };
+            return { label, tone, where, th, taken, odds: '', pct: null, d };
         }
         const [label, tone] = o.p3 >= 0.6 ? ['Easy', 'win'] : o.p3 >= 0.3 ? ['Fair', 'prep'] : o.mu >= 1.8 ? ['Tough', 'warn'] : ['Too tough', 'loss'];
-        return { label, tone, where, th, taken, odds: `${Math.round(o.p3 * 100)}% 3★ · ~${o.mu.toFixed(1)}★ avg`, attacks: o.attacks };
+        return { label, tone, where, th, taken, odds: `${Math.round(o.p3 * 100)}% 3★ · ~${o.mu.toFixed(1)}★ avg`, attacks: o.attacks, pct: Math.round(o.p3 * 100), mu: o.mu, d };
     };
     const fitTitle = (f) => f.odds ? `Chances from ${f.attacks ? `${f.attacks} tracked attack${f.attacks === 1 ? '' : 's'} by this member` : 'the clan average (no tracked attacks yet)'} and the Town Hall gap.` : 'Based on the Town Hall gap only.';
     // Plans of ended wars: only the Leader may change them (the Worker enforces it too).
@@ -127,15 +127,9 @@ export function mountPlanCard(root, war) {
     /** A chosen target in a member's Targets field; editors get an × to remove it. */
     const targetChip = (m, e, editing) => `<span class="tf-chip" title="#${e.mapPosition} ${esc(e.name)} · TH${e.townhallLevel} · ${esc(fit(m, e).label)}">
             <span class="tf-dot ${fit(m, e).tone}" aria-hidden="true"></span>
-            <span class="tf-chip-text">#${e.mapPosition} ${esc(e.name)}</span>
+            <span class="tf-chip-text">#${e.mapPosition} <span class="tf-chip-name">${esc(e.name)}</span><span class="tf-chip-th">TH${e.townhallLevel}</span></span>
             ${editing ? `<button type="button" class="tf-remove" data-remove="${esc(e.tag)}" data-member="${esc(m.tag)}" aria-label="Remove #${e.mapPosition} ${esc(e.name)} from ${esc(m.name)}">×</button>` : ''}
         </span>`;
-
-    /** One line per target: how hard it is and why. */
-    const fitLines = (m, mine) => mine.length ? `<ul class="tf-fits">${mine.map(e => {
-        const f = fit(m, e);
-        return `<li title="${esc(fitTitle(f))}"><span class="badge ${f.tone}">${f.label}</span><span><b>#${e.mapPosition}</b> · ${esc([f.th, f.where, f.odds, f.taken].filter(Boolean).join(' · '))}</span></li>`;
-    }).join('')}</ul>` : '';
 
     const active = () => ours.filter(m => !draft.optedOut.includes(m.tag));
     const nameList = (tags) => tags.map(t => { const m = member.get(t); return `#${m.mapPosition} ${m.name}`; }).join(', ');
@@ -174,7 +168,7 @@ export function mountPlanCard(root, war) {
             const mine = (targets.get(m.tag) || []).map(t => enemy.get(t)).sort((a, b) => a.mapPosition - b.mapPosition);
             const isOut = out.has(m.tag);
             const optCell = editing
-                ? `<label class="plan-opt"><input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''} aria-label="${esc(m.name)} opted out"><span class="plan-m-label" aria-hidden="true">Out</span></label>`
+                ? `<label class="plan-opt"><input type="checkbox" class="check-input" data-opt="${esc(m.tag)}" ${isOut ? 'checked' : ''} aria-label="${esc(m.name)} opted out"></label>`
                 : isOut ? '<span class="badge warn">Opted out</span>' : '<span class="muted">—</span>';
             const canAdd = editing && !isOut && mine.length < MAX_TARGETS && free.length;
             const field = isOut ? '<span class="muted">Sitting out</span>'
@@ -182,15 +176,23 @@ export function mountPlanCard(root, war) {
                     ${mine.map(e => targetChip(m, e, editing)).join('')}
                     ${!mine.length && !canAdd ? '<span class="down">No target</span>' : ''}
                     ${canAdd ? `<button type="button" class="tf-add" data-tf-open="${esc(m.tag)}" aria-haspopup="listbox" aria-expanded="${menuFor === m.tag}" aria-label="Add a target for #${m.mapPosition} ${esc(m.name)}">+ Add target</button>` : ''}
-                </div>${fitLines(m, mine)}`;
+                </div>`;
+            // One line per target in each detail column, level with its chip.
+            const lines = (fn) => `<div class="plan-lines">${mine.map(e => `<div class="plan-line">${fn(e, fit(m, e))}</div>`).join('')}</div>`;
+            const thLine = (e, f) => `TH${e.townhallLevel}${f.d ? ` <span class="${f.d < 0 ? 'down' : 'muted'}">(${f.d < 0 ? '+' : '−'}${Math.abs(f.d)})</span>` : ''}`;
+            const p3Line = (e, f) => `<span class="plan-p3 ${f.tone}" title="${esc(`${f.label}. ${f.odds || 'No attack history.'}${f.taken ? ` · ${f.taken}` : ''}. ${fitTitle(f)}`)}">${f.pct == null ? '—' : `${f.pct}%`}</span>`;
             const selCell = editing ? `<td class="center"><input type="checkbox" class="check-input" data-sel="${esc(m.tag)}" ${selected.has(m.tag) && !isOut ? 'checked' : ''} ${isOut ? 'disabled' : ''} aria-label="Select #${m.mapPosition} ${esc(m.name)}"></td>` : '';
             return `<tr class="${isOut ? 'plan-out' : ''}${selected.has(m.tag) && !isOut ? ' plan-sel' : ''}">
                 ${selCell}
-                <td class="num">${m.mapPosition}</td>
-                <td class="name">${esc(m.name)}</td>
+                <td class="num plan-pos">${m.mapPosition}</td>
+                <td class="name"><span class="plan-name">${esc(m.name)}</span><span class="plan-sub">#${m.mapPosition} · TH${m.townhallLevel}</span></td>
                 <td class="num plan-th">${m.townhallLevel}</td>
                 <td class="center plan-optcell">${optCell}</td>
                 <td class="plan-targets">${field}</td>
+                <td class="plan-c plan-c-th">${isOut ? '' : lines(thLine)}</td>
+                <td class="plan-c plan-c-shift">${isOut ? '' : lines((e, f) => f.where === 'mirror' ? 'Mirror' : esc(f.where))}</td>
+                <td class="plan-c plan-c-p3 num">${isOut ? '' : lines(p3Line)}</td>
+                <td class="plan-c plan-c-rate">${isOut ? '' : lines((e, f) => `<span class="badge ${f.tone}">${f.label}</span>${f.taken ? ` <span class="muted">${esc(f.taken)}</span>` : ''}`)}</td>
             </tr>`;
         }).join('');
         return `<div class="table-wrap" data-plan-scroll><table class="table plan-table${editing ? ' editing' : ''}">
@@ -198,14 +200,14 @@ export function mountPlanCard(root, war) {
                 <thead><tr>${editing ? (() => {
                     const n = active().filter(m => selected.has(m.tag)).length, all = active().length;
                     return `<th scope="col" class="center"><input type="checkbox" class="check-input" data-sel-all ${n && n === all ? 'checked' : ''} ${n && n < all ? 'data-mixed' : ''} aria-label="Select everyone who isn't opted out"></th>`;
-                })() : ''}<th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th><th scope="col" class="center">Opted out</th><th scope="col">Targets</th></tr></thead>
+                })() : ''}<th scope="col" class="num plan-pos">Pos</th><th scope="col">Name</th><th scope="col" class="num plan-th">TH</th><th scope="col" class="center">Out</th><th scope="col">Targets</th><th scope="col" class="plan-c-th">Their TH</th><th scope="col" class="plan-c-shift">From mirror</th><th scope="col" class="num plan-c-p3" title="Chance of three stars">3★</th><th scope="col" class="plan-c-rate">Rating</th></tr></thead>
                 <tbody>${rows}</tbody>
             </table></div>
             ${free.length ? `<div class="plan-free">
                 <p class="plan-free-title"><span class="badge warn">${free.length}</span> Enemy bases without an attacker</p>
                 <div class="table-wrap"><table class="table">
                     <caption class="sr-only">Enemy bases without an attacker</caption>
-                    <thead><tr><th scope="col" class="num">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th></tr></thead>
+                    <thead><tr><th scope="col" class="num plan-pos">Pos</th><th scope="col">Name</th><th scope="col" class="num">TH</th></tr></thead>
                     <tbody>${free.map(e => `<tr><td class="num">${e.mapPosition}</td><td class="name">${esc(e.name)}</td><td class="num">${e.townhallLevel}</td></tr>`).join('')}</tbody>
                 </table></div>
             </div>` : ''}`;
@@ -332,7 +334,7 @@ export function mountPlanCard(root, war) {
                 <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
                     ${editing ? `
-                        <p class="note">Everyone starts on their mirror base. Ticking “Opted out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” is rated Easy, Fair, Tough or Too tough for that member, from their past war attacks and the Town Hall gap, with their chance of three stars.</p>
+                        <p class="note">Everyone starts on their mirror base. Ticking “Out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” shows that member's chance of three stars and a rating (Easy, Fair, Tough or Too tough), from their past war attacks and the Town Hall gap.</p>
                         ${bulkBar()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">

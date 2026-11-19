@@ -598,20 +598,32 @@ details.disclosure > div { padding-bottom: 14px; }
 /* ---------- War plan ---------- */
 .check { display: inline-flex; align-items: center; gap: 8px; height: 38px; font-size: 14px; color: var(--text-2); cursor: pointer; }
 .check-input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent-solid); cursor: pointer; }
-.plan-table td { vertical-align: middle; }
+.plan-table td { vertical-align: top; line-height: 28px; }
 .plan-table td.name { font-weight: 600; }
 .plan-table tr.plan-out td { color: var(--muted); }
-.plan-table td.plan-targets { min-width: 290px; white-space: normal; }
+.plan-table td.plan-targets { min-width: 200px; white-space: normal; }
+.plan-table .check-input, .plan-opt { vertical-align: middle; }
+.plan-name { display: block; overflow: hidden; text-overflow: ellipsis; }
+.plan-sub { display: none; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--muted); }
+/* Detail columns: one line per target, level with its chip in the Targets column. */
+.plan-lines { display: flex; flex-direction: column; gap: 6px; }
+.plan-line { height: 28px; line-height: 28px; white-space: nowrap; font-size: 13px; color: var(--text-2); }
+.plan-line .badge { vertical-align: middle; }
+.plan-p3 { font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan-p3.win { color: var(--good); }
+.plan-p3.prep { color: var(--info); }
+.plan-p3.warn { color: var(--warn); }
+.plan-p3.loss { color: var(--bad); }
 /* Targets field: chosen bases as chips with ×, then "+ Add target". */
-.tf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 34px; }
-.tf.editing { padding: 3px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.tf { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 28px; }
 .tf-chip { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 4px 0 10px; border-radius: 999px; background: var(--accent-bg); color: var(--text); font-size: 13px; font-weight: 600; max-width: 190px; }
 .tf:not(.editing) .tf-chip { padding-right: 10px; background: var(--surface-3); }
 .tf-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tf-chip-th { display: none; font-weight: 500; color: var(--text-2); }
 .tf-remove { all: unset; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; cursor: pointer; font-size: 17px; line-height: 1; color: var(--text-2); }
 .tf-remove:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 .tf-remove:focus-visible, .tf-add:focus-visible, .tf-option:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.tf-add { all: unset; height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.tf-add { all: unset; height: 28px; line-height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .tf-add:hover, .tf-add[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
 /* The floating menu of unassigned bases. */
 .tf-menu { position: fixed; z-index: 60; max-height: 280px; overflow-y: auto; padding: 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / 0.18); }
@@ -628,11 +640,7 @@ details.disclosure > div { padding-bottom: 14px; }
 .tf-dot.prep { background: var(--info); }
 .tf-dot.warn { background: var(--warn); }
 .tf-dot.loss { background: var(--bad); }
-.tf-fits { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
-.tf-fits li { display: flex; align-items: baseline; gap: 6px; line-height: 1.4; }
-.tf-fits .badge { flex: none; font-size: 11px; padding: 1px 7px; }
 .plan-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.plan-m-label { display: none; font-size: 12px; color: var(--muted); }
 /* Clan-chat message for the saved plan. */
 .plan-msg { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 .plan-msg-title { font-size: 13px; font-weight: 700; color: var(--text); }
@@ -656,21 +664,21 @@ details.disclosure > div { padding-bottom: 14px; }
     .plan-bulk-range .btn { margin-left: auto; }
     .plan-bulk-row .btn-sm { flex: 1 1 calc(50% - 4px); }
     .plan-bulk-range .btn-sm { flex: 0 0 auto; }
-    /* Phones: each member is a card (position, name, TH, opted out) with targets below, no sideways scroll. */
-    .plan-table thead { display: none; }
-    .plan-table, .plan-table tbody { display: block; }
-    .plan-table tr { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-    .plan-table.editing tr { grid-template-columns: 24px 30px minmax(0, 1fr) auto auto; }
-    .plan-table tbody tr:last-child { border-bottom: 0; }
-    .plan-table td { padding: 0; border: 0; }
-    .plan-table td.num { text-align: left; }
-    .plan-table td.plan-th { color: var(--text-2); font-size: 13px; }
-    .plan-table td.plan-th::before { content: "TH"; }
-    .plan-table td.plan-targets { grid-column: 1 / -1; min-width: 0; padding-top: 8px; }
-    .plan-table tbody tr.plan-sel { background: var(--accent-bg); }
-    .plan-m-label { display: inline; }
-    .tf-chip { max-width: 100%; }
     .plan-msg-text { font-size: 16px; }
+    /* Phones: the same table, narrower: TH moves under the name and only the 3★ chance stays (coloured by rating). */
+    details.disclosure[data-plan-details] { padding: 0 8px; }
+    .plan-table th, .plan-table td { padding: 8px 5px; }
+    .plan-table th:first-child, .plan-table td:first-child { padding-left: 8px; }
+    .plan-table th:last-child, .plan-table td:last-child { padding-right: 8px; }
+    .plan-table .plan-pos, .plan-table .plan-th, .plan-table .plan-c-th, .plan-table .plan-c-shift, .plan-table .plan-c-rate { display: none; }
+    .plan-table td.name { max-width: 78px; }
+    .plan-sub { display: block; }
+    .plan-table td.plan-targets { min-width: 0; }
+    .tf { max-width: 114px; }
+    .tf-chip { max-width: 114px; padding-left: 8px; }
+    .tf-dot { margin-right: 2px; }
+    .tf-chip-name { display: none; }
+    .tf-chip-th { display: inline; }
 }
 .plan-status:empty { display: none; }
 .plan-status { margin-top: 10px; }
