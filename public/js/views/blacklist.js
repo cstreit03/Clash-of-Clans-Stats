@@ -15,6 +15,23 @@ export const cleanTag = (s) => String(s || '').toUpperCase().replace(/O/g, '0').
 /** A complete-looking tag (tags use only these characters; most are 8-9 long). */
 const TAG_RE = /^[0289PYLQGRJCUV]{3,12}$/;
 
+/**
+ * The tag in whatever was pasted: a bare tag ("#2PULPGL90"), the game's share
+ * link (".../en?action=OpenPlayerProfile&tag=2PULPGL90") or a line of text with
+ * a tag in it. Falls back to cleaning the whole text.
+ */
+export function tagFromText(text) {
+    const t = String(text || '').trim();
+    const param = /[?&]tag=([^&#\s]+)/i.exec(t);
+    if (param) { try { return cleanTag(decodeURIComponent(param[1])); } catch { return cleanTag(param[1]); } }
+    const hashed = /#\s?([0289PYLQGRJCUVO]{3,12})\b/i.exec(t);
+    if (hashed) return cleanTag(hashed[1]);
+    const words = t.split(/\s+/).map(cleanTag).filter(w => TAG_RE.test(w) && w.length >= 6);
+    return words.length === 1 ? words[0] : cleanTag(t);
+}
+/** Browsers that let a button read the clipboard (it asks permission or shows a Paste bubble). */
+const canReadClipboard = () => typeof navigator !== 'undefined' && !!navigator.clipboard?.readText && window.isSecureContext;
+
 const when = (ms) => ms ? `<span title="${esc(fmtDate(new Date(ms)))} ${esc(new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}">${esc(timeAgo(new Date(ms).toISOString()))}</span>` : '';
 const who = (b) => b?.name ? esc(b.name) : 'someone';
 
@@ -128,7 +145,7 @@ export function render(root) {
                 <form class="bl-form" data-bl-form novalidate>
                     <div class="field"><label for="bl-tag">Player tag</label>
                         <div class="tag-input${entry ? ' readonly' : ''}"><span class="tag-prefix" aria-hidden="true">#</span><input class="input" id="bl-tag" name="tag" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" enterkeyhint="search" maxlength="20" placeholder="28YQ9LPJ" value="${esc(cleanTag(entry?.tag))}" ${entry ? 'readonly' : ''} aria-describedby="bl-lookup">
-                            ${entry ? '' : `<button type="button" class="tag-search" data-bl-search aria-label="Look up this tag" title="Look up this tag">${icons.search}</button>`}</div>
+                            ${entry ? '' : `${canReadClipboard() ? `<button type="button" class="tag-paste" data-bl-paste aria-label="Paste a tag and look it up" title="Paste a tag and look it up">${icons.paste}<span>Paste</span></button>` : ''}<button type="button" class="tag-search" data-bl-search aria-label="Look up this tag" title="Look up this tag">${icons.search}</button>`}</div>
                         <p class="bl-lookup" id="bl-lookup" data-bl-lookup aria-live="polite" ${lookup ? '' : 'hidden'}>${lookupHtml()}</p></div>
                     <label class="field bl-reason"><span>Reason</span><textarea class="input" name="reason" required maxlength="500" rows="2" placeholder="e.g. Repeatedly ignored war plan, attacked other members' bases">${esc(entry?.reason || '')}</textarea></label>
                     <div class="row-wrap"><button type="submit" class="btn btn-primary" ${entry || canAdd() ? '' : 'disabled'}>${entry ? 'Save changes' : 'Add to blacklist'}</button>
@@ -185,6 +202,24 @@ export function render(root) {
         }
         if (e.inputType === 'insertFromPaste') runLookup(clean);
     });
+    /** Puts a pasted tag in the box and looks it up. */
+    const pasteTag = (text) => {
+        const box = body.querySelector('[data-bl-form] [name=tag]');
+        if (!box || box.readOnly) return;
+        const tag = tagFromText(text);
+        box.value = tag;
+        if (lookup?.tag !== tag) { lookupRun++; lookup = null; showLookup(); }
+        if (tag) runLookup(tag);
+        else setStatus('That didn\'t look like a player tag.', 'down');
+    };
+    // Pasting into the box: take the tag out of whatever was copied (a share link, a message).
+    body.addEventListener('paste', (e) => {
+        if (e.target.name !== 'tag' || e.target.readOnly) return;
+        const text = e.clipboardData?.getData('text');
+        if (text == null) return;
+        e.preventDefault();
+        pasteTag(text);
+    });
     body.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && e.target.name === 'tag' && !e.target.readOnly) { e.preventDefault(); runLookup(e.target.value); }
     });
@@ -205,6 +240,15 @@ export function render(root) {
     });
     body.addEventListener('click', async (e) => {
         if (e.target.closest('[data-bl-search]')) { runLookup(body.querySelector('[data-bl-form] [name=tag]').value); return; }
+        if (e.target.closest('[data-bl-paste]')) {
+            try { pasteTag(await navigator.clipboard.readText()); }
+            catch {
+                // Permission refused or nothing readable: fall back to the keyboard / long-press paste.
+                body.querySelector('[data-bl-form] [name=tag]')?.focus();
+                setStatus('Your browser didn\'t allow reading the clipboard. Press and hold the tag box (or Ctrl+V) to paste.', 'down');
+            }
+            return;
+        }
         const t = e.target.closest('[data-edit], [data-remove], [data-handle], [data-bl-cancel]');
         if (!t) return;
         if (t.dataset.edit) { editing = t.dataset.edit; lookup = null; setStatus(''); fresh('[name=reason]'); body.querySelector('[data-bl-form]')?.scrollIntoView({ block: 'nearest' }); return; }

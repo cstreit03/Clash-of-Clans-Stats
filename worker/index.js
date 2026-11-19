@@ -69,6 +69,17 @@ function decodeParam(s) {
 }
 
 /**
+ * A roster date to serve: a real calendar date from 2012 (Clash of Clans' launch)
+ * to today, else '' (the latest roster). Keeps junk dates out of D1 and the cache.
+ */
+function rosterDate(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return '';
+    const t = Date.parse(`${s}T00:00:00Z`);
+    if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s) return '';
+    return s >= '2012-08-02' && t <= Date.now() ? s : '';
+}
+
+/**
  * Public, cookie-independent GET routes: path -> { key, load }. `key` lists
  * the only inputs the response depends on (the edge cache key).
  */
@@ -76,7 +87,7 @@ function publicRoute(path, url, db) {
     const q = (k) => url.searchParams.get(k) || '';
     switch (path) {
         case 'clan': return { key: '', load: () => api.getClan(db) };
-        case 'members': return { key: `date=${/^\d{4}-\d{2}-\d{2}$/.test(q('date')) ? q('date') : ''}`, load: () => api.getMembers(db, q('date')) };
+        case 'members': { const d = rosterDate(q('date')); return { key: `date=${d}`, load: () => api.getMembers(db, d) }; }
         case 'members/dates': return { key: '', load: () => api.getMemberDates(db) };
         case 'wars': return { key: '', load: () => api.getWars(db) };
         case 'raids': return { key: '', load: () => api.getRaids(db) };
@@ -86,7 +97,9 @@ function publicRoute(path, url, db) {
         case 'donations': return { key: `from=${api.donationsSince(q('from'))}`, load: () => api.getDonations(db, q('from')) };
     }
     if (path.startsWith('players/')) {
-        const tag = decodeParam(path.slice('players/'.length));
+        // Only well-formed tags reach D1 and the edge cache (random strings would each get an entry).
+        const tag = blacklist.normalizeTag(decodeParam(path.slice('players/'.length)));
+        if (!tag) throw new BadRequest('That isn\'t a valid player tag.');
         return { key: `tag=${encodeURIComponent(tag)}`, load: () => api.getPlayer(db, tag) };
     }
     return null;

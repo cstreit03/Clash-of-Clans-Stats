@@ -862,6 +862,13 @@ details.disclosure > div { padding-bottom: 14px; }
     border-radius: 0 10px 10px 0; background: var(--surface-2); color: var(--text-2); cursor: pointer;
 }
 .tag-search:hover { color: var(--text); background: var(--surface-3); }
+.tag-paste {
+    display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; flex: none; border: 1px solid var(--line); border-left: 0;
+    background: var(--surface); color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tag-paste:hover { color: var(--text); background: var(--surface-2); }
+.tag-paste:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tag-paste svg { width: 15px; height: 15px; }
 .tag-search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .tag-search svg { width: 18px; height: 18px; }
 .tag-input.readonly .input { background: var(--surface-2); }
