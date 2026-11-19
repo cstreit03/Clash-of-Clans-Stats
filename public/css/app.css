@@ -820,3 +820,39 @@ details.disclosure > div { padding-bottom: 14px; }
 .site-foot { max-width: 1200px; margin: 0 auto; padding: 0 16px 24px; font-size: 12px; color: var(--muted); }
 .site-foot p { margin: 4px 0; }
 @media (min-width: 900px) { .site-foot { padding: 0 24px 32px; } }
+
+/* ---------- Alerts bell and blacklist ---------- */
+.alerts-wrap { position: relative; }
+.alerts-btn { position: relative; }
+.alerts-btn.has-alerts { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.alerts-count {
+    position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+    background: var(--bad); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center;
+    box-shadow: 0 0 0 2px var(--surface);
+}
+.alerts-menu { width: 360px; max-height: min(70vh, 520px); overflow-y: auto; }
+.alerts-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.alerts-head a { font-size: 13px; font-weight: 600; }
+.alerts-empty { padding: 10px; font-size: 14px; color: var(--muted); }
+.alerts-menu .bl-alert { border: 0; padding: 8px 10px; }
+.alerts-menu .bl-alert + .bl-alert { border-top: 1px solid var(--line); border-radius: 0; }
+.bl-alert { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.bl-alert.handled { opacity: 0.8; }
+.bl-alert-icon { color: var(--bad); padding-top: 2px; }
+.bl-alert-icon svg { width: 18px; height: 18px; }
+.bl-alert.handled .bl-alert-icon { color: var(--muted); }
+.bl-alert-title { font-size: 14px; line-height: 1.45; }
+.bl-alert-reason { font-size: 13px; line-height: 1.45; color: var(--text-2); margin-top: 2px; overflow-wrap: anywhere; }
+.bl-open { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.bl-form { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bl-form .bl-reason, .bl-form .row-wrap { grid-column: 1 / -1; }
+.bl-form .input { width: 100%; }
+.bl-form textarea.input { height: auto; padding: 10px 12px; line-height: 1.45; resize: vertical; font-family: inherit; }
+.bl-reason-cell { min-width: 200px; max-width: 360px; line-height: 1.45; }
+@media (max-width: 599px) {
+    .bl-form { grid-template-columns: 1fr; }
+    .bl-form .input { font-size: 16px; }
+    .alerts-menu { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 64px); width: auto; }
+    .bl-alert { grid-template-columns: 20px minmax(0, 1fr); }
+    .bl-alert > .btn { grid-column: 2; justify-self: start; }
+}

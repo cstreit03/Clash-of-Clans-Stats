@@ -2,7 +2,7 @@
  * App shell: navigation, routing, theme and data freshness.
  * Routes are hash-based (#/wars/war_2026...) so the static site needs no server routing.
  */
-import { store, loadAll, collectError } from './store.js';
+import { store, loadAll, collectError, canManageBlacklist, loadBlacklist, openAlerts, markAlertHandled } from './store.js';
 import { icons, timeAgo, prefs, esc, roleNames, assetUrl, safeDecode } from './util.js';
 import { destroyCharts } from './charts.js';
 import * as overview from './views/overview.js';
@@ -15,6 +15,7 @@ import * as raids from './views/raids.js';
 import * as games from './views/games.js';
 import * as reports from './views/reports.js';
 import * as account from './views/account.js';
+import * as blacklist from './views/blacklist.js';
 
 const NAV = [
     { path: '', label: 'Overview', icon: icons.overview },
@@ -38,6 +39,8 @@ function route() {
         case 'games': return { view: games, section, params: { season: a } };
         case 'reports': return { view: reports, section, params: { id: a, arg: b } };
         case 'account': return { view: account, section, params: { mode: a, arg: b } };
+        // Leaders' tool, filed under Members in the navigation.
+        case 'blacklist': return { view: blacklist, section: 'members' };
         default: return { view: overview, section: '' };
     }
 }
@@ -110,7 +113,7 @@ async function reload() {
     const btn = document.getElementById('reloadBtn');
     btn.disabled = true;
     try {
-        await loadAll();
+        await Promise.all([loadAll(), loadBlacklist()]);
         renderHeader();
         render({ keepScroll: true });
     } finally {
@@ -162,6 +165,46 @@ function renderAccount() {
     });
 }
 
+/**
+ * The alerts bell (Leaders and Co-Leaders only): a count of blacklisted players
+ * seen in the clan that nobody has marked handled, and a menu listing them.
+ */
+function renderAlerts() {
+    const el = document.getElementById('alerts');
+    if (!canManageBlacklist()) { el.innerHTML = ''; return; }
+    const open = openAlerts();
+    const prev = document.getElementById('alertsMenu');
+    const wasOpen = !!prev && !prev.hidden;
+    const label = open.length ? `${open.length} alert${open.length === 1 ? '' : 's'}: blacklisted player${open.length === 1 ? '' : 's'} in the clan` : 'No alerts';
+    el.innerHTML = `<div class="alerts-wrap">
+        <button type="button" class="icon-btn alerts-btn${open.length ? ' has-alerts' : ''}" id="alertsBtn" aria-expanded="false" aria-controls="alertsMenu" aria-label="${esc(label)}" title="${esc(label)}">
+            ${icons.bell}${open.length ? `<span class="alerts-count" aria-hidden="true">${open.length > 9 ? '9+' : open.length}</span>` : ''}
+        </button>
+        <div class="account-menu alerts-menu" id="alertsMenu" hidden>
+            <p class="alerts-head"><b>Alerts</b><a href="#/blacklist">Blacklist</a></p>
+            ${open.length ? open.map(a => blacklist.alertHtml(a, { compact: true })).join('') : '<p class="alerts-empty">No blacklisted players have joined.</p>'}
+        </div></div>`;
+    const wrap = el.firstElementChild, btn = el.querySelector('#alertsBtn'), menu = el.querySelector('#alertsMenu');
+    const setOpen = (o, focusBtn = false) => {
+        menu.hidden = !o;
+        btn.setAttribute('aria-expanded', String(o));
+        if (o) menu.querySelector('a, button')?.focus();
+        else if (focusBtn) btn.focus();
+    };
+    if (wasOpen) { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); }
+    btn.addEventListener('click', () => setOpen(menu.hidden));
+    menu.addEventListener('click', async (e) => {
+        if (e.target.closest('a')) { setOpen(false); return; }
+        const h = e.target.closest('[data-handle]');
+        if (!h) return;
+        h.disabled = true;
+        try { await markAlertHandled(h.dataset.handle); }
+        catch (err) { h.disabled = false; h.textContent = 'Retry'; h.title = err.message; }
+    });
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); setOpen(false, true); } });
+    wrap.addEventListener('focusout', (e) => { if (e.relatedTarget && !wrap.contains(e.relatedTarget)) setOpen(false); });
+}
+
 function renderThemeButton() {
     const btn = document.getElementById('themeBtn');
     const dark = currentTheme() === 'dark';
@@ -184,14 +227,22 @@ async function boot() {
     renderThemeButton();
     renderNav(route().section);
     document.addEventListener('click', (e) => {
+        const alerts = document.getElementById('alertsMenu');
+        if (alerts && !alerts.hidden && !e.target.closest('#alerts')) {
+            alerts.hidden = true;
+            document.getElementById('alertsBtn')?.setAttribute('aria-expanded', 'false');
+        }
         const menu = document.getElementById('accountMenu');
         if (menu && !menu.hidden && !e.target.closest('#account')) {
             menu.hidden = true;
             document.getElementById('accountBtn')?.setAttribute('aria-expanded', 'false');
         }
     });
+    window.addEventListener('blacklist-change', renderAlerts);
     window.addEventListener('session-change', (e) => {
         renderAccount();
+        renderAlerts();
+        loadBlacklist();
         if (e.detail?.rerender) render({ keepScroll: true });
     });
     document.getElementById('main').innerHTML = '<div class="kpis"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>';
@@ -201,6 +252,10 @@ async function boot() {
     render({ keepScroll: true });
     window.addEventListener('hashchange', () => render());
     setInterval(updateFreshness, 60000);
+    // Leaders' alerts: now, every 5 minutes while the tab is open, and when it comes back into view.
+    loadBlacklist();
+    setInterval(() => { if (!document.hidden) loadBlacklist(); }, 5 * 60_000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) loadBlacklist(); });
 
     // A brand-new deployment collects its first data in the background; re-check until it lands.
     const poll = async () => {

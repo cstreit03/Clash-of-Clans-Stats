@@ -190,6 +190,39 @@ export async function saveWarPlan(id, body) {
     return data;
 }
 
+/* ---------------- Blacklist (Leaders and Co-Leaders only) ---------------- */
+
+/** Roles that see and edit the blacklist (the Worker checks this too). */
+export const canManageBlacklist = () => ['leader', 'coLeader'].includes(store.session?.role);
+
+/** { entries, alerts } once loaded; null until then or when the user can't see it. */
+store.blacklist = null;
+
+async function blacklistRequest(method, path = '', body) {
+    const res = await fetch(`api/blacklist${path}`, {
+        method, credentials: 'same-origin', cache: 'no-store',
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(method !== 'GET' ? { 'X-Requested-With': 'fetch' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Something went wrong (${res.status}).`), { status: res.status });
+    store.blacklist = data;
+    window.dispatchEvent(new CustomEvent('blacklist-change'));
+    return data;
+}
+
+/** Loads the blacklist and alerts (no-op for users who can't see it). */
+export async function loadBlacklist() {
+    if (!canManageBlacklist()) { store.blacklist = null; return null; }
+    try { return await blacklistRequest('GET'); }
+    catch (e) { console.error('Could not load the blacklist', e); return null; }
+}
+export const saveBlacklistEntry = (tag, reason, name) => blacklistRequest('PUT', `/${encodeURIComponent(tag)}`, { reason, ...(name ? { name } : {}) });
+export const removeBlacklistEntry = (tag) => blacklistRequest('DELETE', `/${encodeURIComponent(tag)}`);
+export const markAlertHandled = (id) => blacklistRequest('POST', `/alerts/${encodeURIComponent(id)}/handled`);
+/** Alerts nobody has marked handled yet (what the bell counts). */
+export const openAlerts = () => (store.blacklist?.alerts || []).filter(a => !a.handledAt);
+
 /** First error of the last collection run when it failed to fetch the clan. */
 export function collectError() {
     const r = store.status?.lastCollect;

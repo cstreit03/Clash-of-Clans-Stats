@@ -14,6 +14,7 @@ import { clanWarProfile } from './opponent.js';
 import { invalidateRoleCache } from './auth.js';
 import { rebuildHistory, publicReason } from './api.js';
 import { freezeEndedWars } from './plans.js';
+import { checkBlacklist } from './blacklist.js';
 
 /** A run that was killed (never released its lease) blocks others for at most this long. */
 export const COLLECT_LEASE_MS = 10 * 60_000;
@@ -62,6 +63,9 @@ async function run(env, { warOnly, bootstrap }) {
         await storeClan(db, clan, day);
         // A demotion or departure seen here applies to signed-in users at once.
         await invalidateRoleCache(db, day);
+        // Blacklisted players back in the clan open an alert on the leaders' bell.
+        const opened = await checkBlacklist(db, clan.memberList || []).catch(e => { console.error('blacklist', e?.message); return 0; });
+        if (opened) console.log('blacklist alerts', opened);
         return `${(clan.memberList || []).length} members`;
     });
 

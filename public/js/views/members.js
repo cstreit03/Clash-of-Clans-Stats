@@ -1,7 +1,7 @@
 /**
  * Members: searchable, filterable roster for any snapshot date.
  */
-import { store, members, fetchMembersOn } from '../store.js';
+import { store, members, fetchMembersOn, canManageBlacklist } from '../store.js';
 import { esc, assetUrl, num, thImg, roleNames, roleWeight, fmtDate, debounce, icons, leagueName } from '../util.js';
 import { seg, bindToggle, select, bindSelect, noDataMessage } from '../ui.js';
 
@@ -51,6 +51,7 @@ export function render(root) {
     root.innerHTML = `
         <div class="page-head">
             <div><h1 class="page-title">Members</h1><p class="page-sub" id="memberCount"></p></div>
+            ${canManageBlacklist() ? `<a class="btn" href="#/blacklist">${icons.ban}Blacklist</a>` : ''}
         </div>
         <div class="stack">
             <div class="controls">
