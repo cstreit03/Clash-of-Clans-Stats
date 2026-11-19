@@ -253,6 +253,21 @@ export async function predictionRecord(wars, { limit = 10, cancelled = () => fal
     return out;
 }
 
+/**
+ * How the pre-war predictions in `rows` (from predictionRecord) did: right calls,
+ * Brier score (squared error of the three chances; 0 is perfect, a third each scores 0.67)
+ * and the average chance given to what actually happened.
+ */
+export function recordAccuracy(rows) {
+    const n = rows.length;
+    if (!n) return { n, hits: 0, brier: null, given: null };
+    const hits = rows.filter(r => r.pre.outcome === r.result).length;
+    const brier = rows.reduce((s, { pre, result }) => s
+        + (pre.pWin - (result === 'win')) ** 2 + (pre.pDraw - (result === 'draw')) ** 2 + (pre.pLoss - (result === 'loss')) ** 2, 0) / n;
+    const given = rows.reduce((s, { pre, result }) => s + ({ win: pre.pWin, draw: pre.pDraw, loss: pre.pLoss }[result] ?? 0), 0) / n;
+    return { n, hits, brier, given };
+}
+
 /** Ticks every [data-countdown] once a second; returns a stop function. */
 export function startCountdowns(root) {
     const tick = () => root.querySelectorAll('[data-countdown]').forEach(el => {

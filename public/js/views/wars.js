@@ -3,10 +3,10 @@
  * CWL wars live on the CWL tab only.
  */
 import { store, members } from '../store.js';
-import { esc, debounce, fmtDate, parseCoc, chance } from '../util.js';
+import { esc, debounce } from '../util.js';
 import { seg, bindToggle, kpi, noDataMessage, mountPagedList, mountMultiSelect } from '../ui.js';
 import { warHistory, record } from '../stats.js';
-import { warHero, warRow, fillPredictions, startCountdowns, predictionRecord, resultBadge } from './warParts.js';
+import { warHero, warRow, fillPredictions, startCountdowns, predictionRecord, recordAccuracy } from './warParts.js';
 
 const state = { result: 'all', q: '', members: [], match: 'any' };
 
@@ -35,17 +35,14 @@ export function render(root) {
         </div>
         <div class="stack">
             ${active.map(e => warHero(e.war, { title: 'Current war' })).join('')}
-            <div class="kpis">
+            <div class="kpis five-md">
                 ${kpi('Win rate', rec.total ? `${Math.round(rec.winRate * 100)}%` : '—', `${rec.total} wars`)}
                 ${kpi('Wins', rec.win)}
                 ${kpi('Losses', rec.loss)}
                 ${kpi('Draws', rec.draw)}
+                ${store.wars.some(w => w.kind !== 'cwl' && w.state === 'warEnded')
+                    ? `<div id="trackRecord" aria-live="polite">${kpi('Predictions', '…', 'Checking past wars…')}</div>` : ''}
             </div>
-            ${store.wars.some(w => w.kind !== 'cwl' && w.state === 'warEnded') ? `<section class="card" aria-labelledby="track-h">
-                <div class="card-head"><div><h2 class="card-title" id="track-h">Prediction track record</h2>
-                <p class="card-sub">What the model said before battle day in each tracked war, using only what was known then, against the result. It learns from these: each war's misses correct the next prediction.</p></div></div>
-                <div id="trackRecord" aria-live="polite"><p class="note">Checking past predictions…</p></div>
-            </section>` : ''}
             <section class="card" aria-labelledby="hist-h">
                 <div class="card-head"><div><h2 class="card-title" id="hist-h">War history</h2>
                 <p class="card-sub">Regular wars. Tracked wars open a full breakdown; older wars come from the war log. CWL is on the <a class="player-link" href="#/cwl">CWL tab</a>.</p></div></div>
@@ -99,29 +96,15 @@ export function render(root) {
     return () => { stop(); picker.destroy(); };
 }
 
-/** Pre-war prediction vs. result for recent tracked wars, with an accuracy summary. */
+/** Small tile: how often the pre-war prediction called the result, linking to the full report. */
 function fillTrackRecord(box) {
     if (!box) return;
     predictionRecord(store.wars.filter(w => w.kind !== 'cwl'), { cancelled: () => !box.isConnected }).then(rows => {
         if (!rows || !box.isConnected) return;
-        if (!rows.length) { box.innerHTML = '<p class="empty">No finished tracked wars yet.</p>'; return; }
-        const hits = rows.filter(r => r.pre.outcome === r.result).length;
-        // Brier score: squared error of the three chances against what happened (0 is perfect).
-        const brier = rows.reduce((s, { pre, result }) => s
-            + (pre.pWin - (result === 'win')) ** 2 + (pre.pDraw - (result === 'draw')) ** 2 + (pre.pLoss - (result === 'loss')) ** 2, 0) / rows.length;
-        box.innerHTML = `
-            <p class="note" style="margin-bottom:10px">The most likely result was right in <b>${hits} of ${rows.length}</b> war${rows.length === 1 ? '' : 's'}. Average error ${brier.toFixed(2)} (Brier score: 0 is perfect, always saying a third each scores 0.67).</p>
-            <div class="table-wrap"><table class="table">
-                <thead><tr><th scope="col">Date</th><th scope="col">Opponent</th><th scope="col" class="num">Win</th><th scope="col" class="num">Draw</th><th scope="col" class="num">Loss</th><th scope="col">Result</th></tr></thead>
-                <tbody>${rows.map(({ war, pre, result }) => {
-                    const cell = (k, p) => `<td class="num${pre.outcome === k ? ' strong' : ''}">${chance(p)}</td>`;
-                    return `<tr>
-                        <td>${fmtDate(parseCoc(war.endTime))}</td>
-                        <td class="name"><a class="player-link" href="#/wars/${encodeURIComponent(war.id)}">${esc(war.opponent.name)}</a></td>
-                        ${cell('win', pre.pWin)}${cell('draw', pre.pDraw)}${cell('loss', pre.pLoss)}
-                        <td>${resultBadge(result)}</td>
-                    </tr>`;
-                }).join('')}</tbody>
-            </table></div>`;
+        const { n, hits } = recordAccuracy(rows);
+        const link = '<a class="player-link" href="#/reports/predictions">Track record</a>';
+        box.innerHTML = n
+            ? kpi('Predictions right', `${hits}/${n}`, `last ${n} war${n === 1 ? '' : 's'} · ${link}`)
+            : kpi('Predictions right', '—', link);
     });
 }

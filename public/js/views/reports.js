@@ -12,6 +12,7 @@ import { playerRows } from './raids.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
 import { planApplies, effectivePlan, classifyWar, planSummary, VERDICTS } from '../warPlan.js';
 import { loadWarPlans } from '../store.js';
+import { predictionRecord, recordAccuracy, resultBadge } from './warParts.js';
 import { plansLockedHtml, plansState } from './warPlanCard.js';
 import { playerRows as gamesRows, isLive, TIERS as GAMES_TIERS, BONUS_POINTS, MAX_POINTS } from './games.js';
 
@@ -155,6 +156,58 @@ const REPORTS = [
                     { name: 'By month', header: ['Month', 'Wins', 'Losses', 'Draws'], body: [...recordByMonth(entries())].map(([m, r]) => [m, r.win, r.loss, r.draw]) }
                 ], { subtitle: kindLabel(s.kind) }),
                 pdf: () => exportPdf('Clan war statistics', kindLabel(s.kind), [tableData(columns, table.getSorted())], { charts: [body.querySelector('#wsMonths')] })
+            };
+        }
+    },
+    {
+        id: 'predictions', icon: icons.trend, title: 'Prediction track record',
+        desc: 'What the model said before battle day in each tracked regular war, using only what was known then, against the result.',
+        render(body, s) {
+            s.limit ??= '10';
+            body.innerHTML = `<div class="controls">${chips('limit', 'Wars', [{ value: '10', label: 'Last 10' }, { value: '25', label: 'Last 25' }, { value: 'all', label: 'All tracked' }], s.limit)}</div>
+                <div class="kpis" id="prKpis"></div>
+                <section class="card"><div class="card-head"><div><h2 class="card-title">Pre-war prediction vs result</h2>
+                    <p class="card-sub">The model learns from these: each war's misses correct the next prediction. Bold is the call it made; stars are the projected score.</p></div></div>
+                    <div id="prTable" aria-live="polite"><p class="note">Checking past predictions…</p></div></section>`;
+            const call = { win: 'Win', draw: 'Draw', loss: 'Loss' };
+            const columns = [
+                { key: 'date', label: 'Date', value: r => r.war.endTime, render: r => fmtDate(parseCoc(r.war.endTime)), exportValue: r => cocDay(r.war.endTime) },
+                { key: 'opp', label: 'Opponent', value: r => r.war.opponent.name, render: r => `<a class="player-link" href="#/wars/${encodeURIComponent(r.war.id)}">${esc(r.war.opponent.name)}</a>` },
+                { key: 'win', label: 'Win', num: true, value: r => r.pre.pWin, render: r => r.pre.outcome === 'win' ? `<b>${pctCell(r.pre.pWin)}</b>` : pctCell(r.pre.pWin), exportValue: r => +(r.pre.pWin * 100).toFixed(1) },
+                { key: 'draw', label: 'Draw', num: true, value: r => r.pre.pDraw, render: r => r.pre.outcome === 'draw' ? `<b>${pctCell(r.pre.pDraw)}</b>` : pctCell(r.pre.pDraw), exportValue: r => +(r.pre.pDraw * 100).toFixed(1) },
+                { key: 'loss', label: 'Loss', num: true, value: r => r.pre.pLoss, render: r => r.pre.outcome === 'loss' ? `<b>${pctCell(r.pre.pLoss)}</b>` : pctCell(r.pre.pLoss), exportValue: r => +(r.pre.pLoss * 100).toFixed(1) },
+                { key: 'proj', label: 'Projected', num: true, value: r => r.pre.us.mean - r.pre.them.mean, render: r => `${Math.round(r.pre.us.mean)}–${Math.round(r.pre.them.mean)}`, exportValue: r => `${Math.round(r.pre.us.mean)}-${Math.round(r.pre.them.mean)}` },
+                { key: 'actual', label: 'Actual', num: true, value: r => r.war.clan.stars - r.war.opponent.stars, render: r => `${r.war.clan.stars}–${r.war.opponent.stars}`, exportValue: r => `${r.war.clan.stars}-${r.war.opponent.stars}` },
+                { key: 'result', label: 'Result', value: r => r.result, render: r => resultBadge(r.result), exportValue: r => call[r.result] },
+                { key: 'right', label: 'Called it', value: r => r.pre.outcome === r.result ? 1 : 0, render: r => r.pre.outcome === r.result ? '<span class="up">Yes</span>' : `<span class="down">No</span> <span class="muted">(said ${call[r.pre.outcome].toLowerCase()})</span>`, exportValue: r => r.pre.outcome === r.result ? 'Yes' : `No (said ${call[r.pre.outcome]})` }
+            ];
+            let table = null, rows = [], run = 0;
+            const draw = () => {
+                const id = ++run;
+                const box = body.querySelector('#prTable');
+                if (!table) box.innerHTML = '<p class="note">Checking past predictions…</p>';
+                const limit = s.limit === 'all' ? Infinity : Number(s.limit);
+                predictionRecord(store.wars.filter(w => w.kind !== 'cwl'), { limit, cancelled: () => id !== run || !box.isConnected }).then(list => {
+                    if (!list || id !== run) return;
+                    rows = list;
+                    const a = recordAccuracy(rows);
+                    body.querySelector('#prKpis').innerHTML = [
+                        kpi('Called it', a.n ? `${a.hits}/${a.n}` : '—', a.n ? `${Math.round(a.hits / a.n * 100)}% of wars` : 'no finished wars'),
+                        kpi('Chance given to the result', a.given == null ? '—' : pctCell(a.given), 'average, higher is better'),
+                        kpi('Brier score', a.brier == null ? '—' : a.brier.toFixed(2), '0 is perfect · 0.67 = guessing'),
+                        kpi('Misses', a.n - a.hits, a.n ? 'wars the call was wrong' : '')
+                    ].join('');
+                    if (!rows.length) { box.innerHTML = '<p class="empty">No finished tracked wars yet.</p>'; table = null; return; }
+                    if (!table) { box.innerHTML = ''; table = mountTable(box, { columns, rows, sort: { key: 'date', dir: 'desc' }, caption: 'Pre-war prediction vs result', noun: 'wars' }); }
+                    else table.setRows(rows);
+                });
+            };
+            bindToggle(body, 'limit', v => { s.limit = v; draw(); });
+            draw();
+            const sub = () => s.limit === 'all' ? 'all tracked regular wars' : `last ${s.limit} tracked regular wars`;
+            return {
+                xlsx: () => exportExcel('Prediction track record', [{ name: 'Predictions', ...tableData(columns, table ? table.getSorted() : []) }], { subtitle: sub() }),
+                pdf: () => exportPdf('Prediction track record', sub(), [tableData(columns, table ? table.getSorted() : [])])
             };
         }
     },

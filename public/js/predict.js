@@ -6,12 +6,17 @@
  *  - the attacker's skill: expected stars against an equal Town Hall.
  *      Our members: their tracked war attacks, shrunk toward the clan average.
  *      Opponents: their public war log (star rate converted to per-attack skill),
- *      else their win/loss record, else how our recent opponents did against us.
+ *      else their win/loss record, else how our recent opponents did against us;
+ *      with a private log, their war league (against ours) and win streak adjust it.
+ *      Perfect wars only bound skill from below, so they're placed at the level
+ *      that clears as often as the clan really does.
  *      Attacks made in this war refine each attacker further.
  *  - the Town Hall gap between attacker and target (attacking up is penalised
  *    and capped; attacking down helps a little).
- *  - attack usage: how often each side's members use their attacks, allowing
- *    for how much of battle day is left and how many attacks are in so far.
+ *  - attack usage: how often each side's members show up and use their attacks
+ *    (counting only attacks that were needed: leftovers after a full clear aren't
+ *    no-shows), allowing for how much of battle day is left and how many attacks
+ *    are in so far. A member who shows up makes their clean-up attack too.
  * Each simulation draws both clans' level ("form") from their recent wars, so
  * good and bad days, perfect clears that end in draws, and upsets happen as
  * often as they really do. Once battle day starts, each level is weighted by
@@ -116,12 +121,16 @@ function makeSide(attackers, defenders) {
     const order = attackers.map((x, i) => i).sort((i, j) => attackers[j].pos - attackers[i].pos);
 
     const best = new Int8Array(D), dest = new Float64Array(D);
+    const present = new Uint8Array(A);
     return (r, use = null) => {
         for (let t = 0; t < D; t++) { best[t] = defenders[t].best; dest[t] = defenders[t].bestDest; }
+        // Usage is whether a member shows up, drawn once per member: one who does makes
+        // their remaining attacks, so clean-ups aren't skipped at random. (Skipping each
+        // attack separately made clears, and so draws, far rarer than they are.)
+        for (let a = 0; a < A; a++) present[a] = r() <= (use ? use[a] : attackers[a].usage) ? 1 : 0;
         for (let round = 0; round < 2; round++) {
             for (const a of order) {
-                if (attackers[a].remaining <= round) continue;
-                if (r() > (use ? use[a] : attackers[a].usage)) continue;
+                if (attackers[a].remaining <= round || !present[a]) continue;
                 // Greedy target choice with a little noise for imperfect coordination.
                 let bestT = -1, bestG = -1;
                 for (let t = 0; t < D; t++) {
@@ -144,7 +153,10 @@ function makeSide(attackers, defenders) {
 /* ---- Converting a war-log star rate into per-attack skill ---- */
 const grids = new Map();
 
-/** Star rate a clan of uniform skill reaches in an even 15 v 15 war, on a 0.05 skill grid. */
+/**
+ * Star rate a clan of uniform skill reaches in an even 15 v 15 war, on a 0.05
+ * skill grid: [skill, star rate, chance of winning every star].
+ */
 function rateGrid(usage) {
     const key = Math.round(usage * 50) / 50;
     if (grids.has(key)) return grids.get(key);
@@ -153,9 +165,10 @@ function rateGrid(usage) {
         const attackers = Array.from({ length: n }, (_, i) => ({ skill, th: 16, usage: key, remaining: 2, pos: i + 1 }));
         const defenders = Array.from({ length: n }, () => ({ th: 16, best: 0, bestDest: 0 }));
         const sim = makeSide(attackers, defenders), r = rng(42);
-        let total = 0;
-        for (let i = 0; i < runs; i++) total += sim(r)[0];
-        grid.push([skill, total / runs / (n * 3)]);
+        let total = 0, clears = 0;
+        for (let i = 0; i < runs; i++) { const st = sim(r)[0]; total += st; clears += st === n * 3; }
+        // Clear chance never falls as skill rises (smooths sampling noise).
+        grid.push([skill, total / runs / (n * 3), Math.max(clears / runs, grid.at(-1)?.[2] ?? 0)]);
     }
     grids.set(key, grid);
     return grid;
@@ -173,6 +186,28 @@ export function skillFromStarRate(rate, usage) {
         }
     }
     return 3;
+}
+
+/**
+ * One skill level per war from per-war star rates. A perfect war only shows the
+ * level was at least the one that usually clears, so a clan that clears often
+ * would read too low (and the simulation would rarely clear, missing draws).
+ * Perfect wars are placed instead at the level that clears as often as this
+ * clan does (its share of perfect wars, kept off 100% with a half-war margin).
+ * Returns { draws, skill } with skill the mean level.
+ */
+export function skillDraws(rates, usage) {
+    if (!rates?.length) return null;
+    const grid = rateGrid(usage);
+    const perfect = rates.filter(r => r >= 0.999).length;
+    const target = (perfect + 0.5) / (rates.length + 1);
+    let clearSkill = 3;
+    for (let i = 1; i < grid.length; i++) {
+        const [s1, , c1] = grid[i], [s0, , c0] = grid[i - 1];
+        if (c1 >= target) { clearSkill = c1 === c0 ? s1 : s0 + (s1 - s0) * (target - c0) / (c1 - c0); break; }
+    }
+    const draws = rates.map(r => r >= 0.999 ? Math.max(clearSkill, skillFromStarRate(r, usage)) : skillFromStarRate(r, usage));
+    return { draws, skill: draws.reduce((a, b) => a + b, 0) / draws.length };
 }
 
 /** Attack-weighted average of TH-neutralised stars. */
@@ -273,14 +308,19 @@ function paceScenarios(list, usual, apm, gLearned, gLate, pLate) {
             const z = (U - mean) / PACE_SPREAD;
             const q = Math.min(0.999, Math.max(1e-3, U * g));
             const logw = Math.log(pc) - 0.5 * z * z + (n ? k * Math.log(q) + (n - k) * Math.log(1 - q) : 0);
-            out.push({ logw, U, g });
+            out.push({ logw, U, g, prior: pc * Math.exp(-0.5 * z * z) });
         }
     }
     const max = Math.max(...out.map(o => o.logw));
     const total = out.reduce((s, o) => s + Math.exp(o.logw - max), 0);
+    // The usage grid stops at 100%, so for a clan that nearly always attacks its
+    // spread leans low. Scale by the grid's prior average instead of the clan's
+    // rate, so before any evidence each member's expected usage is their own.
+    const prior = out.map(o => o.prior), priorTotal = prior.reduce((a, b) => a + b, 0);
+    const uBar = out.reduce((s, o, i) => s + o.U * prior[i], 0) / (priorTotal || 1) || mean || 1;
     const scenarios = out.map(o => {
         const use = Float64Array.from(list, m => {
-            const u = Math.min(0.98, usual(m) / (mean || 1) * o.U);
+            const u = Math.min(0.98, usual(m) / uBar * o.U);
             return u * (1 - o.g) / Math.max(1e-9, 1 - u * o.g);
         });
         return { w: Math.exp(o.logw - max) / total, use };
@@ -333,6 +373,25 @@ function interpolate(pts, x) {
 
 /* ---- Clan models ---- */
 
+/** Every base three-starred: the attacks still unused at the end weren't needed. */
+const cleared = (w) => (w.clan.stars || 0) >= (w.teamSize || Infinity) * 3;
+
+/**
+ * Attack usage counting only attacks that were needed. A war log's raw usage
+ * reads low for clans that clear every base early (the leftover attacks were never
+ * needed), and treating those as random no-shows makes the simulation miss clears
+ * and draws. Older opponent summaries lack neededUsage: estimate it by counting
+ * their perfect wars as fully used and the rest at their average usage.
+ */
+function neededUsage(summary) {
+    if (!summary) return null;
+    if (summary.neededUsage != null) return summary.neededUsage;
+    const rates = summary.starRates || [];
+    if (!rates.length || summary.attackUsage == null) return summary.attackUsage ?? null;
+    const perfect = rates.filter(r => r >= 0.999).length / rates.length;
+    return perfect + (1 - perfect) * summary.attackUsage;
+}
+
 /** Our members' skill and usage from tracked wars before this one. */
 function ourMemberModel(wars, log) {
     const perMember = new Map();
@@ -349,9 +408,12 @@ function ourMemberModel(wars, log) {
                 rec.attacks.push(x); all.push(x);
             }
             if (phase === 'ended') {
-                const apm = w.attacksPerMember || 2;
-                rec.used += (m.attacks || []).length; rec.available += apm;
-                used += (m.attacks || []).length; available += apm;
+                // In a war the clan cleared, attacks left over weren't needed: count only the
+                // first attack (and any made) as expected, so cleared wars don't read as no-shows.
+                const apm = w.attacksPerMember || 2, made = (m.attacks || []).length;
+                const expected = cleared(w) ? Math.min(apm, Math.max(made, 1)) : apm;
+                rec.used += made; rec.available += expected;
+                used += made; available += expected;
             }
             perMember.set(m.tag, rec);
         }
@@ -359,9 +421,10 @@ function ourMemberModel(wars, log) {
     // The clan's level comes from its war log (same measure as the opponent's);
     // tracked attacks only say how each member compares to the clan average.
     const attackAvg = all.length ? neutralStars(all) : null;
-    const clanUsage = available >= 20 ? used / available : log?.attackUsage ?? 0.9;
-    const logUsage = log?.attackUsage || clanUsage;
-    const clanSkill = log ? skillFromStarRate(log.starRate, logUsage) : attackAvg ?? PRIOR_SKILL;
+    const clanUsage = available >= 20 ? used / available : log?.neededUsage ?? log?.attackUsage ?? 0.9;
+    const logUsage = log?.neededUsage || log?.attackUsage || clanUsage;
+    const logDraws = log ? skillDraws(log.starRates, logUsage) : null;
+    const clanSkill = logDraws ? logDraws.skill : attackAvg ?? PRIOR_SKILL;
     const relative = new Map(), usage = new Map();
     for (const [tag, rec] of perMember) {
         const n = rec.attacks.length;
@@ -371,11 +434,46 @@ function ourMemberModel(wars, log) {
     return {
         clanSkill, clanUsage, attackCount: all.length, source: log ? `our last ${log.wars} wars: ${Math.round(log.starRate * 100)}% of stars won` : 'tracked attacks',
         // One clan level per past war, so simulations reflect good and bad days.
-        draws: log ? log.starRates.map(r => skillFromStarRate(r, logUsage)) : [clanSkill],
+        draws: logDraws ? logDraws.draws : [clanSkill],
         /** How far a member sits above or below the clan level. */
         relative: (tag) => relative.get(tag) ?? 0,
         usage: (tag) => usage.get(tag) ?? clanUsage
     };
+}
+
+/* ---- What a private war log still shows: war league and win streak ---- */
+
+const LEAGUE_TIERS = ['Bronze', 'Silver', 'Gold', 'Crystal', 'Master', 'Champion', 'Titan', 'Legend'];
+/** "Master League II" -> a number that rises one per league step (null when unranked or unknown). */
+export function leagueRank(name) {
+    const m = /^(\w+) League(?: (I{1,3}))?$/.exec(name || '');
+    const tier = m ? LEAGUE_TIERS.indexOf(m[1]) : -1;
+    if (tier < 0) return null;
+    return tier * 3 + ({ III: 1, II: 2, I: 3 }[m[2]] ?? 3);
+}
+const LEAGUE_STEP = 0.12, LEAGUE_CAP = 0.36;   // skill per war league step above or below ours
+const STREAK_FROM = 3, STREAK_STEP = 0.02, STREAK_CAP = 0.2;
+
+/**
+ * Skill adjustment for an opponent whose war log is private, relative to the clans
+ * we usually meet: matchmaking pairs similar clans, so "typical" sits near our own
+ * war league, and each league step above or below ours moves it. A long win streak
+ * adds a little more: ties end streaks, so a dozen straight wins means they rarely
+ * fail to clear and rarely get out-starred.
+ */
+function profileShift(p, ourLeague) {
+    const notes = [];
+    let shift = 0;
+    const theirs = leagueRank(p?.warLeague), ours = leagueRank(ourLeague);
+    if (theirs != null && ours != null && theirs !== ours) {
+        shift += Math.max(-LEAGUE_CAP, Math.min(LEAGUE_CAP, LEAGUE_STEP * (theirs - ours)));
+        notes.push(`${p.warLeague} (${theirs > ours ? 'above' : 'below'} our ${ourLeague})`);
+    }
+    if ((p?.warWinStreak || 0) > STREAK_FROM) {
+        shift += Math.min(STREAK_CAP, STREAK_STEP * (p.warWinStreak - STREAK_FROM));
+        notes.push(`a ${p.warWinStreak}-war win streak`);
+    }
+    return { shift, text: notes.length ? `, adjusted for ${notes.join(' and ')}` : '' };
 }
 
 /**
@@ -383,21 +481,23 @@ function ourMemberModel(wars, log) {
  * opponents have actually performed against us (matchmaking pairs similar clans).
  * `kind` names the source, so calibration can learn how reliable each one is.
  */
-function opponentClanModel(war, ours) {
+function opponentClanModel(war, ours, ourLeague = store.clan?.warLeague?.name) {
     const p = war.opponentProfile;
-    const typical = ours ? {
-        skill: skillFromStarRate(ours.concededRate, 0.9),
-        draws: ours.concededRates.map(r => skillFromStarRate(r, 0.9)),
+    const conceded = ours ? skillDraws(ours.concededRates, 0.9) : null;
+    const typical = conceded ? {
+        skill: conceded.skill,
+        draws: conceded.draws,
         text: `our last ${ours.wars} opponents took ${Math.round(ours.concededRate * 100)}% of the stars against us`
     } : null;
     // Spread around a point estimate: our past opponents' spread, re-centred.
     const spread = (skill) => typical ? typical.draws.map(d => clampSkill(d - typical.skill + skill)) : [skill];
     if (p?.recent?.wars >= 3) {
-        const usage = Math.max(0.5, p.recent.attackUsage || 0.9);
-        const skill = skillFromStarRate(p.recent.starRate, usage);
+        const usage = Math.max(0.5, neededUsage(p.recent) || 0.9);
+        const fromLog = skillDraws(p.recent.starRates, usage);
+        const skill = fromLog ? fromLog.skill : skillFromStarRate(p.recent.starRate, usage);
         return {
             kind: 'log', skill, usage,
-            draws: p.recent.starRates?.length ? p.recent.starRates.map(r => skillFromStarRate(r, usage)) : spread(skill),
+            draws: fromLog ? fromLog.draws : spread(skill),
             source: `their last ${p.recent.wars} wars: ${Math.round(p.recent.starRate * 100)}% of stars won, ${Math.round(usage * 100)}% of attacks used`
         };
     }
@@ -408,12 +508,17 @@ function opponentClanModel(war, ours) {
         // Shift the typical-opponent level by how their win rate compares with an even record.
         const wr = p.warWins / total;
         const base = typical?.skill ?? PRIOR_SKILL;
-        const skill = clampSkill(base + 0.6 * (wr - 0.5));
+        const adj = profileShift(p, ourLeague);
+        const skill = clampSkill(base + 0.6 * (wr - 0.5) + adj.shift);
         return { kind: 'record', skill, usage: 0.9, draws: spread(skill),
-            source: `${typical ? typical.text : 'a league-average clan'}, adjusted for their ${p.warWins}W–${p.warLosses}L record (${Math.round(wr * 100)}% wins)` };
+            source: `${typical ? typical.text : 'a league-average clan'}, adjusted for their ${p.warWins}W–${p.warLosses}L record (${Math.round(wr * 100)}% wins)${adj.text.replace(', adjusted for', ',')}` };
     }
     const why = p && !p.isWarLogPublic ? 'their war log is private' : 'no opponent history yet';
-    if (typical) return { kind: 'typical', skill: typical.skill, usage: 0.9, draws: typical.draws, source: `${why}; ${typical.text}` };
+    if (typical) {
+        const adj = profileShift(p, ourLeague);
+        return { kind: 'typical', skill: clampSkill(typical.skill + adj.shift), usage: 0.9,
+            draws: typical.draws.map(d => clampSkill(d + adj.shift)), source: `${why}; ${typical.text}${adj.text}` };
+    }
     return { kind: 'none', skill: PRIOR_SKILL, usage: 0.88, draws: [PRIOR_SKILL], source: `${why}; using a league-average estimate` };
 }
 
@@ -465,7 +570,7 @@ function calibrationFor(war, allWars, warlog, kind) {
             .filter(w => w.id !== war.id && w.startTime < war.startTime && warPhase(w) === 'ended' && (w.clan.members || []).length)
             .sort((a, b) => b.startTime.localeCompare(a.startTime))
             .slice(0, CALIBRATION_WARS);
-        const clip = (x) => Math.min(0.99, Math.max(0.2, x));
+        const clip = (x) => Math.min(0.995, Math.max(0.2, x));
         let usW = 0, usSum = 0, themW = 0, themSum = 0, themWars = 0;
         past.forEach((w, j) => {
             const p = basePrewar(w, allWars, warlog);
@@ -570,7 +675,7 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
         const s = [...arr].sort((a, b) => a - b);
         return { mean: arr.reduce((a, b) => a + b, 0) / arr.length, lo: s[Math.floor(s.length * 0.1)], hi: s[Math.floor(s.length * 0.9)] };
     };
-    let pWin = win / sims, pDraw = draw / sims, pLoss = 1 - pWin - pDraw;
+    let pWin = win / sims, pDraw = draw / sims, pLoss = Math.max(0, 1 - pWin - pDraw);
     // Only a result no remaining attack can change is certain (see decidedResult).
     const decided = decidedResult(war);
     if (decided) [pWin, pDraw, pLoss] = decided === 'win' ? [1, 0, 0] : decided === 'draw' ? [0, 1, 0] : [0, 0, 1];

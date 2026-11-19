@@ -41,6 +41,8 @@ export function summarizeWarLog(items) {
         starRate: sum(w => w.clan.stars / (w.teamSize * 3)) / wars.length,
         concededRate: sum(w => (w.opponent?.stars ?? 0) / (w.teamSize * 3)) / wars.length,
         attackUsage: sum(w => Math.min(1, (w.clan.attacks ?? w.teamSize * 2) / (w.teamSize * 2))) / wars.length,
+        // Usage counting only needed attacks: a war with every star won used all it needed.
+        neededUsage: sum(w => w.clan.stars >= w.teamSize * 3 ? 1 : Math.min(1, (w.clan.attacks ?? w.teamSize * 2) / (w.teamSize * 2))) / wars.length,
         destruction: sum(w => w.clan.destructionPercentage || 0) / wars.length,
         // Per-war star rates, so the predictor can sample good and bad days.
         starRates: wars.map(w => Math.round(w.clan.stars / (w.teamSize * 3) * 1000) / 1000),

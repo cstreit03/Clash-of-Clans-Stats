@@ -292,6 +292,10 @@ a.card:hover { border-color: var(--line-strong); }
 @media (min-width: 760px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .kpis.five { }
 @media (min-width: 1100px) { .kpis.five { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+/* Five short tiles: one row from tablet width; on phones the odd one out spans the row. */
+@media (min-width: 760px) { .kpis.five-md { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 759px) { .kpis.five-md > .kpi:last-child:nth-child(odd), .kpis.five-md > #trackRecord:nth-child(odd) > .kpi { grid-column: 1 / -1; } }
+#trackRecord { display: contents; }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
 .kpi-label { font-size: 13px; color: var(--muted); font-weight: 500; }
 .kpi-value { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin-top: 2px; line-height: 1.2; overflow-wrap: anywhere; }

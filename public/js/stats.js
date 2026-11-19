@@ -291,6 +291,8 @@ export function ourWarLogSummary(entries = store.history?.warlog || []) {
         starRate: avg(w => w.clan.stars / (w.teamSize * 3)),
         concededRate: avg(w => (w.opponent?.stars ?? 0) / (w.teamSize * 3)),
         attackUsage: avg(w => Math.min(1, (w.clan.attacks ?? w.teamSize * 2) / (w.teamSize * 2))),
+        // Usage counting only needed attacks: a war with every star won used all it needed.
+        neededUsage: avg(w => w.clan.stars >= w.teamSize * 3 ? 1 : Math.min(1, (w.clan.attacks ?? w.teamSize * 2) / (w.teamSize * 2))),
         destruction: avg(w => w.clan.destructionPercentage || 0),
         starRates: wars.map(w => w.clan.stars / (w.teamSize * 3)),
         concededRates: wars.map(w => (w.opponent?.stars ?? 0) / (w.teamSize * 3))
