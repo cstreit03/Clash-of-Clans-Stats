@@ -159,6 +159,7 @@ const HOWTO = `
             <li>Tap <b>Show</b>, then <b>Copy</b>, and paste it here.</li>
         </ol>
         <p class="note">The token changes every time it's used, so copy a fresh one if it doesn't work. It can't be used to log in to your game account. We only send it to Clash of Clans (through the RoyaleAPI proxy this site uses for all game data) to check that the player is yours, and never store it.</p>
+        <p class="note"><b>Only paste your token into a site run by Leaders you trust.</b> This site's code is open source, so anyone can run a copy of it, and a changed copy could keep tokens instead of discarding them. A token can't log in to your game, but whoever has a fresh one could use it to claim your player on another site.</p>
     </details>`;
 
 function renderLink(root) {
