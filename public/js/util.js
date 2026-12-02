@@ -44,8 +44,9 @@ const dateFmt = (opts) => (d) => typeof d === 'string' && d.length === 10
     : d.toLocaleDateString(undefined, opts);
 export const fmtDay = dateFmt({ month: 'short', day: 'numeric' });
 export const fmtDate = dateFmt({ month: 'short', day: 'numeric', year: 'numeric' });
-export const fmtMonth = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
-export const fmtSeason = (ym) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+// Seasons may be "YYYY-MM" or a full date ("2026-11-02", as the CWL API now returns): use the month.
+export const fmtMonth = (ym) => new Date(`${String(ym).slice(0, 7)}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' });
+export const fmtSeason = (ym) => new Date(`${String(ym).slice(0, 7)}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 export const num = (n, digits = 0) => n == null || Number.isNaN(n) ? '—' : Number(n).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const pct = (n, d, digits = 0) => d ? `${num(n / d * 100, digits)}%` : '—';
