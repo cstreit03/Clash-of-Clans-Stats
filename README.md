@@ -72,6 +72,9 @@ A free, self-hosted dashboard for your Clash of Clans clan: wars with live win/d
 
 Each copy of this dashboard tracks **one clan** and runs in **your own** Cloudflare account, with your own API key. Nothing is shared with this repository or anyone else's deployment.
 
+> [!WARNING]
+> **Players trust whoever runs a copy with their in-game API token.** This code never stores the token, but a modified copy could. A token can't log in to anyone's game account, but a fresh one could be used to claim that player on another site that verifies players the same way. Only deploy code you've read, don't add code that keeps or logs tokens, and tell your clan to link only on a site run by someone they trust.
+
 ### What you need
 - A **GitHub** account (to fork the repo, so Cloudflare can deploy it and redeploy on every change).
 - A free **Cloudflare** account: [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up).
