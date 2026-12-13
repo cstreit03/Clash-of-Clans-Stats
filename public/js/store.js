@@ -165,7 +165,7 @@ export async function apiPost(path, body = {}) {
 }
 
 /**
- * Asks the Worker to collect fresh data now ("Sync now"; at most once every 15
+ * Asks the Worker to collect fresh data now (the header's sync button; at most once every 15
  * minutes for the whole site). Resolves { ok, status, data }: 202 with
  * { startedAt, nextSyncAt }, or 429 with { error, nextSyncAt }.
  */

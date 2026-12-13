@@ -238,7 +238,7 @@ export function publicReport(r) {
     return out;
 }
 
-/** The "Sync now" button's cooldown: one manual sync per 15 minutes, none within 15 minutes of a successful collection. */
+/** The sync button's cooldown: one manual sync per 15 minutes, none within 15 minutes of a successful collection. */
 export const MANUAL_SYNC_MS = 15 * 60_000;
 
 /** When the next manual sync is allowed (ISO), or null when it is now. */

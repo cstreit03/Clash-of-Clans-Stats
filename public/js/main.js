@@ -84,17 +84,36 @@ function renderHeader() {
     updateFreshness();
 }
 
+const SYNC_LIMIT = 'at most once every 15 minutes';
+let syncError = '';
+let syncTimer = null;
+
+const syncRunning = () => !!(store.status?.lastCollect && !store.status.lastCollect.finishedAt);
+/** Milliseconds until the Worker allows another sync (0: now). */
+const syncWait = () => Math.max(0, store.status?.nextSyncAt ? Date.parse(store.status.nextSyncAt) - Date.now() : 0);
+const minutes = (ms) => { const m = Math.ceil(ms / 60000); return `${m} minute${m === 1 ? '' : 's'}`; };
+
+/**
+ * The status pill: how fresh the data is, and the sync button. Clicking it
+ * fetches fresh data from Clash of Clans when a sync is allowed (at most once
+ * every 15 minutes, site-wide); otherwise it re-reads the latest collected data.
+ */
 function updateFreshness() {
     const text = document.getElementById('freshness');
     const dot = document.getElementById('freshDot');
     const btn = document.getElementById('reloadBtn');
     const last = store.status?.lastSuccess;
     const err = collectError();
-    const collecting = store.status?.lastCollect && !store.status.lastCollect.finishedAt;
+    const running = syncRunning();
+    const wait = syncWait();
+    clearTimeout(syncTimer);
     dot.className = 'dot';
-    if (collecting && !last) {
+    btn.classList.toggle('busy', running);
+    if (running && !last) {
         text.textContent = 'Collecting first data…';
         dot.classList.add('stale');
+    } else if (running) {
+        text.textContent = 'Syncing…';
     } else if (err && !last) {
         text.textContent = 'Update failed';
         dot.classList.add('error');
@@ -105,80 +124,50 @@ function updateFreshness() {
         text.textContent = `Updated ${timeAgo(last)}`;
         if (Date.now() - Date.parse(last) > 2 * 3600000) dot.classList.add('stale');
     }
-    btn.title = err ? `Last update failed: ${err}` : 'Reload the latest data (collected hourly)';
-    btn.setAttribute('aria-label', `${text.textContent}. Reload data`);
-    updateSyncButton();
+    let action;
+    if (running) action = 'Fetching fresh data from Clash of Clans…';
+    else if (wait > 0) {
+        action = `Reload the latest data. Next sync with Clash of Clans in ${minutes(wait)} (${SYNC_LIMIT}).`;
+        // Re-check when the cooldown ends (or each minute, for the countdown).
+        syncTimer = setTimeout(updateFreshness, Math.min(wait, (wait % 60000) || 60000) + 250);
+    } else action = `Sync now: fetch fresh data from Clash of Clans (${SYNC_LIMIT}).`;
+    const problem = syncError ? `Last sync failed: ${syncError}. ` : err ? `Last update failed: ${err}. ` : '';
+    btn.title = problem + action;
+    btn.setAttribute('aria-label', `${text.textContent}. ${btn.title}`);
 }
 
-const SYNC_LIMIT = 'Sync limit: once every 15 minutes';
-let syncError = '';
-let syncTimer = null;
-
-/** "Sync now": disabled while a collection runs and until the 15-minute cooldown ends. */
-function updateSyncButton() {
-    const btn = document.getElementById('syncBtn');
-    const label = document.getElementById('syncLabel');
-    const s = store.status;
-    const running = !!(s?.lastCollect && !s.lastCollect.finishedAt);
-    const wait = s?.nextSyncAt ? Date.parse(s.nextSyncAt) - Date.now() : 0;
-    clearTimeout(syncTimer);
-    btn.classList.toggle('busy', running);
-    if (!s) {
-        btn.disabled = true;
-        label.textContent = 'Sync now';
-        btn.title = 'Fetch fresh data from Clash of Clans now';
-    } else if (running) {
-        btn.disabled = true;
-        label.textContent = 'Syncing…';
-        btn.title = 'Fetching fresh data from Clash of Clans…';
-    } else if (wait > 0) {
-        const mins = Math.ceil(wait / 60000);
-        btn.disabled = true;
-        label.textContent = `Sync in ${mins}m`;
-        btn.title = `Synced recently. ${SYNC_LIMIT}; available again in ${mins} minute${mins === 1 ? '' : 's'}.`;
-        // Re-check when the next whole minute (or the cooldown) is up.
-        syncTimer = setTimeout(updateSyncButton, Math.min(wait, (wait % 60000) || 60000) + 250);
-    } else {
-        btn.disabled = false;
-        label.textContent = 'Sync now';
-        btn.title = syncError ? `Last sync failed: ${syncError}` : `Fetch fresh data from Clash of Clans now. ${SYNC_LIMIT}.`;
-    }
-    btn.setAttribute('aria-label', btn.disabled ? `${label.textContent}. ${btn.title}` : `Sync now. ${SYNC_LIMIT}.`);
+/** Re-reads everything the Worker has collected. */
+async function refreshAll() {
+    await Promise.all([loadAll(), loadBlacklist()]);
+    renderHeader();
+    render({ keepScroll: true });
 }
 
-async function sync() {
-    const btn = document.getElementById('syncBtn');
+async function reload() {
+    const btn = document.getElementById('reloadBtn');
+    if (syncRunning()) return;
     btn.disabled = true;
-    syncError = '';
-    const r = await requestSync();
-    if (!r.ok && r.status !== 429) syncError = r.data.error;
-    if (!r.ok && r.status === 429 && !r.data.nextSyncAt) await loadStatus().catch(() => {});
-    updateSyncButton();
-    if (r.ok) waitForSync();
+    try {
+        // Only ask for a sync when the last known status allows one; the Worker has the final say.
+        if (store.status && syncWait() === 0) {
+            syncError = '';
+            const r = await requestSync();
+            if (r.ok) { updateFreshness(); waitForSync(); return; }
+            if (r.status !== 429) syncError = r.data.error;
+        }
+        await refreshAll();
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 /** Polls /api/status while a collection runs, then reloads everything once it lands. */
 function waitForSync(tries = 0) {
     setTimeout(async () => {
         try { await loadStatus(); } catch { /* keep polling */ }
-        const running = store.status?.lastCollect && !store.status.lastCollect.finishedAt;
-        if (running && tries < 60) { updateSyncButton(); waitForSync(tries + 1); return; }
-        await loadAll();
-        renderHeader();
-        render({ keepScroll: true });
+        if (syncRunning() && tries < 60) { updateFreshness(); waitForSync(tries + 1); return; }
+        await refreshAll();
     }, 4000);
-}
-
-async function reload() {
-    const btn = document.getElementById('reloadBtn');
-    btn.disabled = true;
-    try {
-        await Promise.all([loadAll(), loadBlacklist()]);
-        renderHeader();
-        render({ keepScroll: true });
-    } finally {
-        btn.disabled = false;
-    }
 }
 
 function currentTheme() {
@@ -277,8 +266,6 @@ let bootstrapChecks = 0;
 async function boot() {
     document.getElementById('reloadIcon').innerHTML = icons.reload;
     document.getElementById('reloadBtn').addEventListener('click', reload);
-    document.getElementById('syncIcon').innerHTML = icons.sync;
-    document.getElementById('syncBtn').addEventListener('click', sync);
     document.getElementById('themeBtn').addEventListener('click', () => {
         const next = currentTheme() === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
@@ -326,7 +313,7 @@ async function boot() {
         setTimeout(async () => { await loadAll(); renderHeader(); render({ keepScroll: true }); poll(); }, 5000);
     };
     poll();
-    // Someone's "Sync now" is running: show the new data when it lands.
+    // A sync someone started is running: show the new data when it lands.
     if (store.clan && store.status?.lastCollect && !store.status.lastCollect.finishedAt) waitForSync();
 }
 

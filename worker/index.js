@@ -217,7 +217,7 @@ async function handleBlacklist(req, env, path) {
 }
 
 /**
- * POST /api/sync: the dashboard's "Sync now" button. Starts a full collection
+ * POST /api/sync: the dashboard's sync button (the status pill). Starts a full collection
  * in the background, at most once every 15 minutes (api.MANUAL_SYNC_MS) for the
  * whole site, and not within 15 minutes of the last successful collection
  * (hourly or manual). The cooldown is the `manual_sync` lease, taken
