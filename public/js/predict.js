@@ -40,6 +40,9 @@ const USAGE_SHRINK = 4;
 const OUR_LATE = 0.15, THEIR_LATE = 0.35;
 const CALIBRATION_SHRINK = 3; // pseudo-wars pulling learned corrections toward zero
 const CALIBRATION_WARS = 20;
+// CWL: members are picked for each day's line-up, so nearly every attack gets used.
+const warKind = (w) => w.kind === 'cwl' ? 'cwl' : 'regular';
+const CWL_USAGE_PRIOR = 0.96, CWL_USAGE_WARS = 3;
 const FORM_BANDWIDTH = 0.12;
 const LEVELS = Array.from({ length: 55 }, (_, i) => Math.round((0.3 + i * 0.05) * 100) / 100);
 const clampSkill = (x) => Math.max(0.3, Math.min(3, x));
@@ -295,8 +298,11 @@ function attackCurve(wars) {
 const LATE_CURVE = (tau) => tau ** 3;
 const PACE_U = Array.from({ length: 10 }, (_, i) => 0.1 + i * 0.1);
 const PACE_SPREAD = 0.15;     // spread of a clan's usage around its usual rate, war to war
+// CWL line-ups use nearly every attack, war after war: a narrow spread and a higher ceiling.
+const CWL_PACE = { spread: 0.03, cap: 0.995 };
+const REGULAR_PACE = { spread: PACE_SPREAD, cap: 0.98 };
 
-function paceScenarios(list, usual, apm, gLearned, gLate, pLate) {
+function paceScenarios(list, usual, apm, gLearned, gLate, pLate, { spread, cap } = REGULAR_PACE) {
     const n = list.length, slots = n * apm;
     const made = list.reduce((s, m) => s + (m.attacks || []).length, 0);
     const mean = n ? list.reduce((s, m) => s + usual(m), 0) / n : 0.9;
@@ -305,7 +311,7 @@ function paceScenarios(list, usual, apm, gLearned, gLate, pLate) {
     const out = [];
     for (const [g, pc] of [[gLearned, 1 - pLate], [gLate, pLate]]) {
         for (const U of PACE_U) {
-            const z = (U - mean) / PACE_SPREAD;
+            const z = (U - mean) / spread;
             const q = Math.min(0.999, Math.max(1e-3, U * g));
             const logw = Math.log(pc) - 0.5 * z * z + (n ? k * Math.log(q) + (n - k) * Math.log(1 - q) : 0);
             out.push({ logw, U, g, prior: pc * Math.exp(-0.5 * z * z) });
@@ -320,7 +326,7 @@ function paceScenarios(list, usual, apm, gLearned, gLate, pLate) {
     const uBar = out.reduce((s, o, i) => s + o.U * prior[i], 0) / (priorTotal || 1) || mean || 1;
     const scenarios = out.map(o => {
         const use = Float64Array.from(list, m => {
-            const u = Math.min(0.98, usual(m) / uBar * o.U);
+            const u = Math.min(cap, usual(m) / uBar * o.U);
             return u * (1 - o.g) / Math.max(1e-9, 1 - u * o.g);
         });
         return { w: Math.exp(o.logw - max) / total, use };
@@ -545,6 +551,27 @@ function formPosterior(prior, observed, skillAt) {
     return normalize(logw.map(x => Math.exp(x - max)));
 }
 
+/**
+ * Share of attacks used in our earlier CWL wars, by us and by our opponents,
+ * shrunk toward CWL_USAGE_PRIOR while there are few of them. Wars where every
+ * base was three-starred count as fully used (the rest weren't needed).
+ */
+function cwlUsage(prior) {
+    const wars = prior.filter(w => warKind(w) === 'cwl' && warPhase(w) === 'ended' && (w.clan.members || []).length);
+    const rate = (side) => {
+        let used = 0, available = 0;
+        for (const w of wars) {
+            const apm = w.attacksPerMember || 1, n = (w[side].members || []).length;
+            const made = (w[side].members || []).reduce((s, m) => s + (m.attacks || []).length, 0);
+            used += (w[side].stars || 0) >= w.teamSize * 3 ? n * apm : made;
+            available += n * apm;
+        }
+        const k = CWL_USAGE_WARS * 30;  // pseudo-attacks: about three 30-base wars
+        return Math.min(0.995, (used + CWL_USAGE_PRIOR * k) / (available + k));
+    };
+    return { wars: wars.length, us: rate('clan'), them: rate('opponent') };
+}
+
 /* ---- Calibration: learning from past predictions ---- */
 
 const memo = new Map();
@@ -629,8 +656,11 @@ export function predictWar(war, allWars, { sims = 2000, now = Date.now(), warlog
     const start = parseCoc(war.startTime).getTime(), end = parseCoc(war.endTime).getTime();
     const tau = phase === 'inWar' ? Math.min(1, Math.max(0, (now - start) / (end - start))) : 0;
     const curve = attackCurve(prior);
-    const ourUse = paceScenarios(ourMembers, m => ours.usage(m.tag), apm, curve(tau), LATE_CURVE(tau), OUR_LATE);
-    const theirUse = paceScenarios(theirMembers, () => oppClan.usage, apm, curve(tau), LATE_CURVE(tau), THEIR_LATE);
+    // CWL line-ups attack far more reliably than regular-war rosters: use rates from past CWL wars there.
+    const cwl = warKind(war) === 'cwl' ? cwlUsage(prior) : null;
+    const pace = cwl ? CWL_PACE : REGULAR_PACE;
+    const ourUse = paceScenarios(ourMembers, cwl ? () => cwl.us : m => ours.usage(m.tag), apm, curve(tau), LATE_CURVE(tau), OUR_LATE, pace);
+    const theirUse = paceScenarios(theirMembers, () => cwl ? cwl.them : oppClan.usage, apm, curve(tau), LATE_CURVE(tau), THEIR_LATE, pace);
 
     const ourAttackersFor = (L) => ourMembers.map((m, i) => ({
         skill: refine(clampSkill(L + ours.relative(m.tag)), m.tag), th: m.townhallLevel,
