@@ -232,13 +232,29 @@ export function publicReport(r) {
     const out = { startedAt: r.startedAt ?? null, finishedAt: r.finishedAt ?? null };
     if (r.bootstrap) out.bootstrap = true;
     if (r.warOnly) out.warOnly = true;
+    if (r.manual) out.manual = true;
     if (r.error) out.error = publicReason(r.error);
     out.steps = Object.fromEntries(Object.entries(r.steps || {}).map(([k, v]) => [k, publicStep(v)]));
     return out;
 }
 
+/** The "Sync now" button's cooldown: one manual sync per 15 minutes, none within 15 minutes of a successful collection. */
+export const MANUAL_SYNC_MS = 15 * 60_000;
+
+/** When the next manual sync is allowed (ISO), or null when it is now. */
+function nextSyncAt(meta, now = Date.now()) {
+    const times = [meta.manual_sync?.startedAt, meta.last_success]
+        .map(t => typeof t === 'string' ? Date.parse(t) : NaN).filter(t => !Number.isNaN(t));
+    const next = times.length ? Math.max(...times) + MANUAL_SYNC_MS : 0;
+    return next > now ? new Date(next).toISOString() : null;
+}
+
 export async function getStatus(db) {
-    const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('last_collect', 'last_success')").all();
+    const { results } = await db.prepare("SELECT key, value FROM meta WHERE key IN ('last_collect', 'last_success', 'manual_sync')").all();
     const meta = Object.fromEntries(results.map(r => [r.key, JSON.parse(r.value)]));
-    return { lastCollect: publicReport(meta.last_collect), lastSuccess: typeof meta.last_success === 'string' ? meta.last_success : null };
+    return {
+        lastCollect: publicReport(meta.last_collect),
+        lastSuccess: typeof meta.last_success === 'string' ? meta.last_success : null,
+        nextSyncAt: nextSyncAt(meta)
+    };
 }

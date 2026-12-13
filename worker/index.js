@@ -6,12 +6,12 @@
  */
 import { collect, warDeadlineSoon } from './collect.js';
 import { ensureSchema } from './schema.js';
-import { setMeta, tryLease } from './store.js';
+import { setMeta, getMeta, tryLease } from './store.js';
 import * as api from './api.js';
 import * as plans from './plans.js';
 import * as blacklist from './blacklist.js';
 import { refreshGames, getClanGames } from './games.js';
-import { requireRole, handleAuth, cleanupAuth } from './auth.js';
+import { requireRole, handleAuth, cleanupAuth, checkCsrf } from './auth.js';
 
 /** Public data: browsers revalidate after a minute; the edge cache keeps it until the next collection. */
 const PUBLIC_CACHE = 'public, max-age=60';
@@ -135,6 +135,7 @@ async function handleApi(req, env, url, ctx, meta) {
     // (Accounts, /api/auth/*, are routed in fetch() before this.)
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
     if (path === 'blacklist' || path.startsWith('blacklist/')) return handleBlacklist(req, env, path);
+    if (path === 'sync') return handleSync(req, env, ctx);
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
     if (path === 'status') return json(await api.getStatus(db));
@@ -213,6 +214,44 @@ async function handleBlacklist(req, env, path) {
         if (isClientError(e)) return privateJson({ error: e.message }, e.status);
         throw e;
     }
+}
+
+/**
+ * POST /api/sync: the dashboard's "Sync now" button. Starts a full collection
+ * in the background, at most once every 15 minutes (api.MANUAL_SYNC_MS) for the
+ * whole site, and not within 15 minutes of the last successful collection
+ * (hourly or manual). The cooldown is the `manual_sync` lease, taken
+ * atomically and never released after a run, so a burst of clicks from any
+ * number of visitors starts one collection. Refusals are 429 with nextSyncAt.
+ */
+async function handleSync(req, env, ctx) {
+    if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+    checkCsrf(req);
+    const db = env.DB;
+    const now = Date.now();
+    const tooSoon = (nextSyncAt) => {
+        const secs = Math.max(1, Math.ceil((Date.parse(nextSyncAt) - now) / 1000));
+        const mins = Math.ceil(secs / 60);
+        return json({ error: `Synced recently. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, nextSyncAt },
+            429, { 'Cache-Control': 'no-store', 'Retry-After': String(secs) });
+    };
+
+    const status = await api.getStatus(db);
+    if (status.nextSyncAt && Date.parse(status.nextSyncAt) > now) return tooSoon(status.nextSyncAt);
+    const lease = await tryLease(db, 'manual_sync', api.MANUAL_SYNC_MS, now);
+    if (!lease) return tooSoon((await api.getStatus(db)).nextSyncAt || new Date(now + api.MANUAL_SYNC_MS).toISOString());
+
+    // Marks a collection as running, so the dashboard polls until it finishes.
+    const previous = await getMeta(db, 'last_collect');
+    const startedAt = new Date(now).toISOString();
+    await setMeta(db, 'last_collect', { startedAt, steps: {}, manual: true });
+    ctx.waitUntil(collect(env, { manual: true }).then(async (r) => {
+        if (!r.skipped) return;
+        // Another run held the collection lease: nothing ran, so give the button back.
+        await setMeta(db, 'last_collect', previous ?? { startedAt, finishedAt: new Date().toISOString(), steps: {} });
+        await lease.release();
+    }).catch(e => console.error('manual sync', e?.message)));
+    return json({ startedAt, nextSyncAt: new Date(now + api.MANUAL_SYNC_MS).toISOString() }, 202);
 }
 
 /** The meta values every API request needs, in one query. */

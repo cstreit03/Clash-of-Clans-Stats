@@ -237,7 +237,12 @@ table { border-collapse: collapse; }
 }
 .status-pill:hover { border-color: var(--line-strong); }
 .status-pill svg { width: 15px; height: 15px; display: block; }
-#reloadIcon { display: inline-flex; align-items: center; justify-content: center; }
+#reloadIcon, #syncIcon { display: inline-flex; align-items: center; justify-content: center; }
+.sync-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.sync-btn.busy:disabled { opacity: 1; cursor: progress; }
+.sync-btn.busy #syncIcon { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync-btn.busy #syncIcon { animation: none; } }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--chart-good); flex: none; }
 .dot.stale { background: var(--warn); }
 .dot.error { background: var(--bad); }
@@ -684,7 +689,7 @@ details.disclosure > div { padding-bottom: 14px; }
 @media (max-width: 520px) {
     .brand-sub { display: none; }
     .status-pill { padding: 0 10px; }
-    .status-pill #freshness {
+    .status-pill #freshness, .sync-btn #syncLabel {
         position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap;
     }
     .page-title { font-size: 22px; }

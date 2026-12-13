@@ -164,6 +164,24 @@ export async function apiPost(path, body = {}) {
     return { ok: res.ok, status: res.status, data };
 }
 
+/**
+ * Asks the Worker to collect fresh data now ("Sync now"; at most once every 15
+ * minutes for the whole site). Resolves { ok, status, data }: 202 with
+ * { startedAt, nextSyncAt }, or 429 with { error, nextSyncAt }.
+ */
+export async function requestSync() {
+    const r = await apiPost('api/sync');
+    if (store.status && r.data?.nextSyncAt) store.status.nextSyncAt = r.data.nextSyncAt;
+    if (r.ok && store.status) store.status.lastCollect = { startedAt: r.data.startedAt, finishedAt: null, steps: {}, manual: true };
+    return r;
+}
+
+/** Just /api/status (the cheap poll while a sync runs). */
+export async function loadStatus() {
+    store.status = await getJSON('api/status');
+    return store.status;
+}
+
 export const fetchMembersOn = (date) => getJSON(`api/members?date=${encodeURIComponent(date)}`);
 export const fetchPlayer = (tag) => getJSON(`api/players/${encodeURIComponent(tag)}`);
 export const fetchDonations = (from) => getJSON(from ? `api/donations?from=${encodeURIComponent(from)}` : 'api/donations');

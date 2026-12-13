@@ -19,20 +19,20 @@ import { checkBlacklist } from './blacklist.js';
 /** A run that was killed (never released its lease) blocks others for at most this long. */
 export const COLLECT_LEASE_MS = 10 * 60_000;
 
-export async function collect(env, { warOnly = false, bootstrap = false } = {}) {
+export async function collect(env, { warOnly = false, bootstrap = false, manual = false } = {}) {
     const db = env.DB;
     const lease = await tryLease(db, 'collect_lease', COLLECT_LEASE_MS);
     if (!lease) return { skipped: 'another collection is running', steps: {} };
     try {
-        return await run(env, { warOnly, bootstrap });
+        return await run(env, { warOnly, bootstrap, manual });
     } finally {
         await lease.release().catch(e => console.error('lease release', e?.message));
     }
 }
 
-async function run(env, { warOnly, bootstrap }) {
+async function run(env, { warOnly, bootstrap, manual }) {
     const db = env.DB;
-    const report = { startedAt: new Date().toISOString(), steps: {}, ...(warOnly ? { warOnly } : {}), ...(bootstrap ? { bootstrap } : {}) };
+    const report = { startedAt: new Date().toISOString(), steps: {}, ...(warOnly ? { warOnly } : {}), ...(bootstrap ? { bootstrap } : {}), ...(manual ? { manual } : {}) };
 
     // Configuration problems are recorded too, so /api/status shows why nothing loads
     // (as a short, safe reason; the full message only goes to the Worker logs).
