@@ -211,7 +211,7 @@ function drawTimeline(slot, war) {
         const summary = `Win chance ${chance(first.pWin)} before battle, ${chance(last.pWin, last.decided)} ${ended ? `after ${series[series.length - 1].k} attacks; result: ${resultLabel[ended].toLowerCase()}` : 'now'}.`;
         box.innerHTML = `<div style="margin-top:14px">
                 <p class="card-title" style="font-size:14px">Chances through the war</p>
-                <p class="note">${war.timeline?.length ? 'Replayed attack by attack against the hourly snapshots.' : 'Replayed attack by attack; times are estimated (hourly snapshots are recorded from now on).'}</p>
+                ${war.timeline?.length ? '' : '<p class="note">Times are estimated for this war.</p>'}
                 <div class="chart-box sm" style="margin-top:8px"><canvas role="img" aria-label="${esc(summary)}"></canvas></div>
             </div>`;
         const pct100 = (k) => series.map(x => Math.round(x.p[k] * 1000) / 10);

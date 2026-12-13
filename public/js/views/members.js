@@ -55,7 +55,7 @@ export function render(root) {
         </div>
         <div class="stack">
             <div class="controls">
-                <label class="field" style="flex:1;min-width:200px"><span>Search</span>
+                <label class="field" style="flex:1 1 100%;min-width:200px"><span class="sr-only">Search</span>
                     <input class="input" type="search" id="memberSearch" placeholder="Player name or tag" value="${esc(state.q)}" autocomplete="off"></label>
                 ${select('sort', 'Sort by', SORTS, state.sort)}
                 ${select('date', 'Roster on', store.memberDates.map((d, i) => ({ value: d, label: i === 0 ? `${fmtDate(d)} (latest)` : fmtDate(d) })), state.date)}

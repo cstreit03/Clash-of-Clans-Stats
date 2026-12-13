@@ -35,7 +35,7 @@ const PER_DAYS = 30;
 const REPORTS = [
     {
         id: 'member-performance', icon: icons.user, title: 'Member war performance',
-        desc: 'Attacks used and missed, stars, three-star rate and defense for every member.',
+        desc: 'Attacks, stars and defense per member.',
         render(body, s) {
             s.range ??= 'all'; s.kind ??= 'all'; s.current ??= 'current';
             body.innerHTML = `<div class="controls">
@@ -94,13 +94,13 @@ const REPORTS = [
     },
     {
         id: 'war-stats', icon: icons.wars, title: 'Clan war statistics',
-        desc: 'Win/loss record by month, star rate per war, and every war result.',
+        desc: 'Record by month and every result.',
         render(body, s) {
             s.kind ??= 'all';
             body.innerHTML = `<div class="controls">${chips('kind', 'War type', [{ value: 'all', label: 'All wars' }, { value: 'regular', label: 'Regular' }, { value: 'cwl', label: 'CWL' }], s.kind)}</div>
                 <div class="kpis five" id="wsKpis"></div>
                 <div class="grid-2">
-                    <section class="card"><div class="card-head"><div><h2 class="card-title">Record by month</h2><p class="card-sub">Includes the clan's public war log</p></div></div>
+                    <section class="card"><div class="card-head"><div><h2 class="card-title">Record by month</h2></div></div>
                         <div class="chart-box"><canvas id="wsMonths" aria-label="Wins, losses and draws by month"></canvas></div>
                         <div class="legend"><span><i style="background:var(--chart-good)"></i>Wins</span><span><i style="background:var(--chart-bad)"></i>Losses</span><span><i style="background:var(--chart-neutral)"></i>Draws</span></div></section>
                     <section class="card"><div class="card-head"><div><h2 class="card-title">Stars won per war</h2><p class="card-sub">Share of available stars, tracked wars</p></div></div>
@@ -161,13 +161,13 @@ const REPORTS = [
     },
     {
         id: 'predictions', icon: icons.trend, title: 'Prediction track record',
-        desc: 'What the model said before battle day in each tracked regular war, using only what was known then, against the result.',
+        desc: 'Pre-war predictions against results.',
         render(body, s) {
             s.limit ??= '10';
             body.innerHTML = `<div class="controls">${chips('limit', 'Wars', [{ value: '10', label: 'Last 10' }, { value: '25', label: 'Last 25' }, { value: 'all', label: 'All tracked' }], s.limit)}</div>
                 <div class="kpis" id="prKpis"></div>
                 <section class="card"><div class="card-head"><div><h2 class="card-title">Pre-war prediction vs result</h2>
-                    <p class="card-sub">The model learns from these: each war's misses correct the next prediction. Bold is the call it made; stars are the projected score.</p></div></div>
+                    </div></div>
                     <div id="prTable" aria-live="polite"><p class="note">Checking past predictions…</p></div></section>`;
             const call = { win: 'Win', draw: 'Draw', loss: 'Loss' };
             const columns = [
@@ -213,7 +213,7 @@ const REPORTS = [
     },
     {
         id: 'war-plan', icon: icons.plan, title: 'War plan violations',
-        desc: 'Every regular-war attack checked against the war plan: on target, allowed (open base or clean-up) or a violation, plus missed attacks.',
+        desc: 'Attacks checked against the war plan.',
         render(body, s) {
             const wars = store.wars.filter(w => planApplies(w) && warPhase(w) !== 'preparation');
             if (!wars.length) { body.innerHTML = '<div class="card empty"><strong>No regular wars to check yet</strong>The report fills in once battle day starts.</div>'; return null; }
@@ -358,7 +358,7 @@ const REPORTS = [
     },
     {
         id: 'cwl-scorecard', icon: icons.cwl, title: 'CWL scorecard',
-        desc: 'Every CWL attack per member and round, scored with rules you set. Excel export keeps live formulas.',
+        desc: 'Every CWL attack, scored your way.',
         render(body, s) {
             if (!store.cwl.length) { body.innerHTML = '<div class="card empty"><strong>No CWL season recorded yet</strong>The scorecard fills in from the next league week.</div>'; return null; }
             s.season ??= store.cwl[0].season;
@@ -371,13 +371,13 @@ const REPORTS = [
     },
     {
         id: 'membership', icon: icons.members, title: 'Membership',
-        desc: 'Members over time, weekly joins and departures, and how long each member has been in the clan.',
+        desc: 'Joins, departures and tenure.',
         render(body) {
             const daily = store.history?.clanDaily || [];
             const events = [...(store.history?.events || [])].reverse();
             const joined = store.history?.joinedAt || {};
             body.innerHTML = `<div class="grid-2">
-                    <section class="card"><div class="card-head"><div><h2 class="card-title">Members over time</h2><p class="card-sub">Daily snapshot count</p></div></div>
+                    <section class="card"><div class="card-head"><div><h2 class="card-title">Members over time</h2></div></div>
                         <div class="chart-box"><canvas id="msCount" aria-label="Members per day"></canvas></div></section>
                     <section class="card"><div class="card-head"><div><h2 class="card-title">Joins and departures</h2><p class="card-sub">Per week</p></div></div>
                         <div class="chart-box"><canvas id="msChurn" aria-label="Joins and departures per week"></canvas></div>
@@ -429,7 +429,7 @@ const REPORTS = [
     },
     {
         id: 'donations', icon: icons.gift, title: 'Donations',
-        desc: 'Troops donated and received this season, with ratios, for any snapshot date.',
+        desc: 'Troops given and received.',
         render(body, s) {
             s.date ??= store.memberDates[0];
             body.innerHTML = `<div class="controls">${select('date', 'Roster on', store.memberDates.map((d, i) => ({ value: d, label: i ? fmtDate(d) : `${fmtDate(d)} (latest)` })), s.date)}</div>
@@ -462,7 +462,7 @@ const REPORTS = [
     },
     {
         id: 'inactive', icon: icons.clock, title: 'Inactive members',
-        desc: 'Current members who missed war attacks or donated or received few troops, with thresholds you set.',
+        desc: 'Missed attacks and low donations.',
         render(body, s) {
             s.range ??= '30d'; s.kind ??= 'regular';
             const limits = { ...inactiveDefaults, ...prefs.get('inactiveThresholds', inactiveDefaults) };
@@ -620,7 +620,7 @@ const REPORTS = [
     },
     {
         id: 'raids', icon: icons.raids, title: 'Raid Weekends',
-        desc: 'Capital gold per weekend and a player-by-weekend gold sheet.',
+        desc: 'Capital gold per weekend and player.',
         render(body) {
             const raids = [...store.raids].reverse();
             const recent = raids.slice(-10);
@@ -663,7 +663,7 @@ const REPORTS = [
     },
     {
         id: 'clan-games', icon: icons.games, title: 'Clan Games',
-        desc: 'Clan points, participation and bonus rewards per Clan Games, and every player’s points across them.',
+        desc: 'Points and rewards per Clan Games.',
         render(body, s) {
             const all = store.games?.seasons || [];
             if (!all.length) { body.innerHTML = '<div class="card empty"><strong>No Clan Games tracked yet</strong>The report fills in once a member earns their first points.</div>'; return null; }
@@ -757,7 +757,7 @@ const REPORTS = [
     },
     {
         id: 'roster', icon: icons.shield, title: 'Roster composition',
-        desc: 'Town Hall levels, roles and leagues across the current roster.',
+        desc: 'Town Halls, roles and leagues.',
         render(body) {
             const list = members();
             const group = (fn) => { const m = new Map(); for (const x of list) { const k = fn(x); m.set(k, (m.get(k) || 0) + 1); } return m; };
@@ -794,14 +794,14 @@ export function render(root, { id, arg }) {
     const report = REPORTS.find(r => r.id === id);
 
     if (!report) {
-        root.innerHTML = `<div class="page-head"><div><h1 class="page-title">Reports</h1><p class="page-sub">Pick a report to view it and export to Excel or PDF.</p></div></div>
+        root.innerHTML = `<div class="page-head"><div><h1 class="page-title">Reports</h1></div></div>
             <div class="report-grid">${REPORTS.map(r => `<a class="card" href="#/reports/${r.id}"><div class="report-tile">
                 <span class="report-icon">${r.icon}</span><div><h2 style="font-size:16px;font-weight:700">${r.title}</h2><p>${r.desc}</p></div></div></a>`).join('')}</div>`;
         return;
     }
 
     root.innerHTML = `<a class="back-link" href="#/reports">${icons.back}Reports</a>
-        <div class="page-head"><div><h1 class="page-title">${report.title}</h1><p class="page-sub">${report.desc}</p></div>${exportButtons()}</div>
+        <div class="page-head"><div><h1 class="page-title">${report.title}</h1></div>${exportButtons()}</div>
         <div class="stack" id="reportBody"></div>`;
     const s = (reportState[report.id] ??= {});
     s.rerender = () => render(root, { id });

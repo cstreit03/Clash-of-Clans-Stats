@@ -39,7 +39,7 @@ export function render(root, { start }) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Raid Weekends</h1><p class="page-sub">${label(raid)}</p></div>
+            <div><h1 class="page-title">Raid Weekends</h1></div>
             <div class="controls">
                 ${select('weekend', 'Weekend', raids.map(r => ({ value: r.startTime, label: label(r) })), raid.startTime, { hideLabel: true })}
                 ${exportButtons()}

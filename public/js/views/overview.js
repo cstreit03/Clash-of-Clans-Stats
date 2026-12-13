@@ -23,7 +23,7 @@ export function render(root) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Overview</h1><p class="page-sub">${esc(c.name)} · ${esc(c.warLeague?.name || 'Unranked')}</p></div>
+            <div><h1 class="page-title">Overview</h1><p class="page-sub">${esc(c.warLeague?.name || 'Unranked')}</p></div>
         </div>
         <div class="stack">
             <div class="kpis">
@@ -37,12 +37,12 @@ export function render(root) {
 
             <div class="grid-3">
                 <section class="card span-2" aria-labelledby="recent-h">
-                    <div class="card-head"><div><h2 class="card-title" id="recent-h">Recent wars</h2><p class="card-sub">Results include the clan's public war log.</p></div>
+                    <div class="card-head"><div><h2 class="card-title" id="recent-h">Recent wars</h2></div>
                     <a class="btn" href="#/wars">All wars</a></div>
                     <div class="list">${history.filter(e => e.phase === 'ended' || e.phase === 'unconfirmed').slice(0, 6).map(warRow).join('') || '<p class="empty">No wars recorded yet.</p>'}</div>
                 </section>
                 <section class="card" aria-labelledby="members-h">
-                    <div class="card-head"><div><h2 class="card-title" id="members-h">Membership</h2><p class="card-sub">Members per day</p></div>
+                    <div class="card-head"><div><h2 class="card-title" id="members-h">Membership</h2></div>
                     <a class="btn" href="#/reports/membership">Report</a></div>
                     <div class="chart-box sm"><canvas id="ovMembers" aria-label="Member count over time"></canvas></div>
                 </section>

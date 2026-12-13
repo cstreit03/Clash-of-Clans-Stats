@@ -150,8 +150,8 @@ export function empty(title, text = '') {
 
 export function exportButtons() {
     return `<div class="row no-print">
-        <button type="button" class="btn" data-export="xlsx">${icons.excel}<span>Excel</span></button>
-        <button type="button" class="btn" data-export="pdf">${icons.pdf}<span>PDF</span></button>
+        <button type="button" class="btn export-btn" data-export="xlsx" aria-label="Export to Excel" title="Export to Excel">${icons.excel}<span aria-hidden="true">Excel</span></button>
+        <button type="button" class="btn export-btn" data-export="pdf" aria-label="Export to PDF" title="Export to PDF">${icons.pdf}<span aria-hidden="true">PDF</span></button>
     </div>`;
 }
 

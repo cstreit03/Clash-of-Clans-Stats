@@ -335,7 +335,7 @@ export function mountPlanCard(root, war) {
                 <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
                     ${editing ? `
-                        <p class="note">Everyone starts on their mirror base. Ticking “Out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” shows that member's chance of three stars and a rating (Easy, Fair, Tough or Too tough), from their past war attacks and the Town Hall gap.</p>
+                        <p class="note">Everyone starts on their mirror base. Tick “Out” to free a base; tick several members to move them together. Each target shows the three-star chance.</p>
                         ${bulkBar()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">

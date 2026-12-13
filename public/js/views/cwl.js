@@ -89,8 +89,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
     let exporters;
 
     if (tab === 'scorecard') {
-        body.innerHTML = `<section class="card" aria-labelledby="sc-h"><div class="card-head"><div><h2 class="card-title" id="sc-h">Member scorecard</h2>
-            <p class="card-sub">Every attack per round, scored with the rules below. Sort any column; export to Excel to keep tweaking the scoring.</p></div></div>
+        body.innerHTML = `<section class="card" aria-labelledby="sc-h"><div class="card-head"><div><h2 class="card-title" id="sc-h">Member scorecard</h2></div></div>
             <div class="stack">${scorecardHtml()}</div></section>`;
         exporters = mountScorecard(body, season);
     } else {
@@ -98,8 +97,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             ${live.length ? `<div class="stack">${live.map(w => warHero(w, { title: `Round ${w.round}` })).join('')}</div>` : ''}
             <div style="margin-top:${live.length ? '16px' : '0'}">${seasonKpis(ourWars)}</div>
             <div class="grid-3" style="margin-top:16px">
-                <section class="card span-2" aria-labelledby="st-h"><div class="card-head"><div><h2 class="card-title" id="st-h">Group standings</h2>
-                    <p class="card-sub">Stars include the +10 bonus for each war won; ties break on total destruction.</p></div></div><div id="standings"></div></section>
+                <section class="card span-2" aria-labelledby="st-h"><div class="card-head"><div><h2 class="card-title" id="st-h">Group standings</h2></div></div><div id="standings"></div></section>
                 <section class="card" aria-labelledby="rd-h"><div class="card-head"><h2 class="card-title" id="rd-h">Our rounds</h2></div>
                     <div class="list">${Array.from({ length: (season.group.rounds || []).length || 7 }, (_, i) => {
                         const w = ourWars.find(x => x.round === i + 1);

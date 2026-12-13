@@ -51,7 +51,7 @@ export function alertHtml(a, { compact = false } = {}) {
 
 export function render(root) {
     root.innerHTML = `<div class="page-head"><div><h1 class="page-title" tabindex="-1">Blacklist</h1>
-        <p class="page-sub">Players removed for breaking clan rules. If one joins again, Leaders and Co-Leaders get an alert on the bell.</p></div></div>
+        </div></div>
         <div class="stack" id="blBody"></div>`;
     const body = root.querySelector('#blBody');
     if (!store.session) { body.innerHTML = '<p class="note"><a href="#/account">Sign in</a> as a Leader or Co-Leader to see the blacklist.</p>'; return; }
@@ -137,7 +137,7 @@ export function render(root) {
         const entry = editing ? bl.entries.find(e => e.tag === editing) : null;
         body.innerHTML = `
             ${open.length ? `<section class="card bl-open" aria-labelledby="bl-alerts-h"><div class="card-head"><div><h2 class="card-title" id="bl-alerts-h">${open.length} open alert${open.length === 1 ? '' : 's'}</h2>
-                <p class="card-sub">Blacklisted players seen in the clan. Mark an alert handled once someone has dealt with it; it clears for everyone.</p></div></div>
+                </div></div>
                 <div class="stack" style="gap:8px">${open.map(a => alertHtml(a)).join('')}</div></section>` : ''}
             <section class="card" aria-labelledby="bl-form-h">
                 <div class="card-head"><div><h2 class="card-title" id="bl-form-h">${entry ? `Edit ${esc(entry.name || entry.tag)}` : 'Add a player'}</h2>

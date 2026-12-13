@@ -60,7 +60,7 @@ export function render(root, { tag }) {
                     ${kpi('Capital gold', num(raidGold), `${raids.length} raid weekends`)}
                     ${kpi('Donations', num(current?.donations ?? last?.donations), `${num(current?.donationsReceived ?? last?.donations_received)} received this season`)}
                 </div>
-                ${daily.length > 1 ? `<section class="card" aria-labelledby="don-h"><div class="card-head"><div><h2 class="card-title" id="don-h">Donations by day</h2><p class="card-sub">Season totals reset monthly.</p></div></div>
+                ${daily.length > 1 ? `<section class="card" aria-labelledby="don-h"><div class="card-head"><div><h2 class="card-title" id="don-h">Donations by day</h2></div></div>
                     <div class="chart-box sm"><canvas id="plDonations" aria-label="Donations by day"></canvas></div></section>` : ''}
                 <section class="card" aria-labelledby="atk-h"><div class="card-head"><div><h2 class="card-title" id="atk-h">War attacks</h2><p class="card-sub">${attacks.length} attacks in tracked wars</p></div></div><div id="plAttacks"></div></section>
                 ${raids.length ? `<section class="card" aria-labelledby="raid-h"><div class="card-head"><div><h2 class="card-title" id="raid-h">Raid Weekends</h2></div></div><div id="plRaids"></div></section>` : ''}

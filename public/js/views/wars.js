@@ -30,8 +30,7 @@ export function render(root) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Wars</h1>
-            <p class="page-sub">${rec.total ? `${rec.win} wins, ${rec.loss} losses, ${rec.draw} draws in ${rec.total} recorded wars` : 'No finished wars yet'}</p></div>
+            <div><h1 class="page-title">Wars</h1></div>
         </div>
         <div class="stack">
             ${active.map(e => warHero(e.war, { title: 'Current war' })).join('')}
@@ -44,8 +43,7 @@ export function render(root) {
                     ? `<div id="trackRecord" aria-live="polite">${kpi('Predictions', '…', 'Checking past wars…')}</div>` : ''}
             </div>
             <section class="card" aria-labelledby="hist-h">
-                <div class="card-head"><div><h2 class="card-title" id="hist-h">War history</h2>
-                <p class="card-sub">Regular wars. Tracked wars open a full breakdown; older wars come from the war log. CWL is on the <a class="player-link" href="#/cwl">CWL tab</a>.</p></div></div>
+                <div class="card-head"><div><h2 class="card-title" id="hist-h">War history</h2></div></div>
                 <div class="controls" style="margin-bottom:12px">
                     ${seg('result', 'Filter by result', [{ value: 'all', label: 'All' }, { value: 'win', label: 'Wins' }, { value: 'loss', label: 'Losses' }, { value: 'draw', label: 'Draws' }], state.result)}
                     <label class="field" style="flex:1;min-width:180px"><span class="sr-only">Search opponent clan</span>

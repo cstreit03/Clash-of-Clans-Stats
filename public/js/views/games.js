@@ -73,7 +73,7 @@ export function render(root, { season: wanted }) {
     if (!data.seasons.length) {
         root.innerHTML = `<div class="page-head"><h1 class="page-title">Clan Games</h1></div>
             <div class="card empty"><strong>No Clan Games tracked yet</strong>They show up here as soon as a member earns their first points.</div>
-            <p class="note" style="margin-top:12px">${howto}</p>`;
+            <details class="disclosure" style="margin-top:12px"><summary>How points are counted</summary><p class="note">${howto}</p></details>`;
         return;
     }
 
@@ -105,13 +105,12 @@ export function render(root, { season: wanted }) {
             </div>
             ${tiersHtml(total)}
             <section class="card" aria-labelledby="players-h">
-                <div class="card-head"><div><h2 class="card-title" id="players-h">Players</h2>
-                    <p class="card-sub">${num(BONUS_POINTS)} points earn the bonus reward (marked on each bar); points past that only add to the clan total, up to ${num(MAX_POINTS)}</p></div></div>
+                <div class="card-head"><div><h2 class="card-title" id="players-h">Players</h2></div></div>
                 <div id="gamesTable"></div>
             </section>
-            <p class="note">${howto}${late ? ` ${late === 1 ? 'One player was' : `${late} players were`} first read after the games started
+            <details class="disclosure"><summary>How points are counted</summary><p class="note">${num(BONUS_POINTS)} points earn the bonus reward (marked on each bar); points past that only add to the clan total, up to ${num(MAX_POINTS)}. ${howto}${late ? ` ${late === 1 ? 'One player was' : `${late} players were`} first read after the games started
                 (joined the clan during them, or tracking began mid-games), so points they earned before then are missing.` : ''}
-                Points earned for another clan during the same games are counted too.</p>
+                Points earned for another clan during the same games are counted too.</p></details>
         </div>`;
 
     const columns = [
