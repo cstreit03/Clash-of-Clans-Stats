@@ -3,12 +3,46 @@
  * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard
  */
 import { store } from '../store.js';
-import { esc, assetUrl, fmtSeason, fmtDay, parseCoc, warPhase } from '../util.js';
-import { seg, bindToggle, select, bindSelect, exportButtons, noDataMessage, mountTable } from '../ui.js';
+import { esc, assetUrl, fmtSeason, fmtDay, parseCoc, warPhase, warResult } from '../util.js';
+import { seg, bindToggle, select, bindSelect, exportButtons, noDataMessage, mountTable, kpi } from '../ui.js';
 import { cwlStandings, warHistory } from '../stats.js';
 import { bindExports, exportExcel, exportPdf } from '../export.js';
-import { warHero, phaseBadge, resultBadge, fillPredictions, startCountdowns } from './warParts.js';
+import { warHero, phaseBadge, resultBadge, fillPredictions, startCountdowns, predictionRecord, recordAccuracy } from './warParts.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
+
+/** The season at a glance, like the Wars page: record, attack averages (ours vs theirs), misses. */
+function seasonKpis(ourWars) {
+    const played = ourWars.filter(w => warPhase(w) !== 'preparation');
+    const ended = played.filter(w => warPhase(w) === 'ended');
+    const results = ended.map(warResult);
+    const count = (r) => results.filter(x => x === r).length;
+    const atks = (side) => played.flatMap(w => (w[side].members || []).flatMap(m => m.attacks || []));
+    const ours = atks('clan'), theirs = atks('opponent');
+    const avg = (list, k) => list.length ? list.reduce((s, a) => s + a[k], 0) / list.length : null;
+    const tripleRate = (list) => list.length ? `${Math.round(list.filter(a => a.stars === 3).length / list.length * 100)}%` : '—';
+    const missed = ended.reduce((s, w) => s + (w.clan.members || []).reduce((t, m) => t + (w.attacksPerMember || 1) - (m.attacks || []).length, 0), 0);
+    const fix = (x, d) => x == null ? '—' : x.toFixed(d);
+    return `<div class="kpis six-md">
+        ${kpi('Record', ended.length ? `${count('win')}–${count('loss')}${count('draw') ? `–${count('draw')}` : ''}` : '—', ended.length ? `${ended.length} of 7 rounds` : 'no rounds finished')}
+        ${kpi('Avg stars', fix(avg(ours, 'stars'), 2), `opponents ${fix(avg(theirs, 'stars'), 2)}`)}
+        ${kpi('Avg destruction', ours.length ? `${fix(avg(ours, 'destructionPercentage'), 1)}%` : '—', `opponents ${theirs.length ? `${fix(avg(theirs, 'destructionPercentage'), 1)}%` : '—'}`)}
+        ${kpi('Three-star rate', tripleRate(ours), `opponents ${tripleRate(theirs)}`)}
+        ${kpi('Missed attacks', ended.length ? missed : '—', '', missed ? 'down' : '')}
+        ${ended.length ? `<div id="cwlTrack" aria-live="polite">${kpi('Predictions right', '…')}</div>` : kpi('Predictions right', '—')}
+    </div>`;
+}
+
+/** How often the pre-war prediction called this season's finished rounds. */
+function fillCwlTrack(box, ourWars) {
+    if (!box) return;
+    const ended = ourWars.filter(w => warPhase(w) === 'ended');
+    predictionRecord(ended, { limit: 7, cancelled: () => !box.isConnected }).then(rows => {
+        if (!rows || !box.isConnected) return;
+        const { n, hits, given } = recordAccuracy(rows);
+        const link = '<a class="player-link" href="#/reports/predictions">Track record</a>';
+        box.innerHTML = n ? kpi('Predictions right', `${hits}/${n}`, `${Math.round(given * 100)}% avg on the result · ${link}`) : kpi('Predictions right', '—', link);
+    });
+}
 
 function ordinal(n) {
     const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
@@ -62,7 +96,8 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
     } else {
         body.innerHTML = `
             ${live.length ? `<div class="stack">${live.map(w => warHero(w, { title: `Round ${w.round}` })).join('')}</div>` : ''}
-            <div class="grid-3" style="margin-top:${live.length ? '16px' : '0'}">
+            <div style="margin-top:${live.length ? '16px' : '0'}">${seasonKpis(ourWars)}</div>
+            <div class="grid-3" style="margin-top:16px">
                 <section class="card span-2" aria-labelledby="st-h"><div class="card-head"><div><h2 class="card-title" id="st-h">Group standings</h2>
                     <p class="card-sub">Stars include the +10 bonus for each war won; ties break on total destruction.</p></div></div><div id="standings"></div></section>
                 <section class="card" aria-labelledby="rd-h"><div class="card-head"><h2 class="card-title" id="rd-h">Our rounds</h2></div>
@@ -96,6 +131,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             pdf: () => exportPdf(`CWL standings ${season.season}`, fmtSeason(season.season), [{ title: 'Group standings', header, body: data() }, { title: 'Our rounds', header: roundsHeader, body: roundsData() }])
         };
         fillPredictions(body);
+        fillCwlTrack(body.querySelector('#cwlTrack'), ourWars);
     }
     bindExports(root, exporters);
     return startCountdowns(root);
