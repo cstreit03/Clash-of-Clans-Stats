@@ -2,7 +2,7 @@
  * Reusable UI pieces: segmented controls, chips, sortable tables, KPIs, export buttons.
  * Controls are plain buttons with aria-pressed so they work with keyboard and screen readers.
  */
-import { esc, icons } from './util.js';
+import { esc, icons, prefs } from './util.js';
 import { store, collectError } from './store.js';
 
 /** Segmented control. options: [{ value, label }]; `submenu`: switches between a page's views (centred). */
@@ -241,9 +241,17 @@ export function mountPagedList(container, { className = '', pageSize = 10, noun 
 /**
  * `detail` (optional) makes rows expandable: { id: row -> string, label: row -> string, render: row -> html }.
  * A toggle button goes in the first column; an open row gets a full-width row under it
- * that stays in view while the table scrolls sideways.
+ * that stays in view while the table scrolls sideways. Clicking anywhere on the row opens it too.
+ *
+ * Phones: rows show as cards (first column as the title, the sorted column beside it, the
+ * rest as label/value pairs) with a "Sort by" menu. `phone: 'table'` keeps the scrolling table
+ * (grids that only read as a grid); everyone can switch with the Cards / Table control.
  */
-export function mountTable(container, { columns, rows, sort, caption, rowClass, limit = 10, noun = 'rows', detail = null, onSort = null }) {
+const PHONE = '(max-width: 600px)';
+const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+const phoneCards = () => prefs.get('phoneTables', 'cards') === 'cards';
+
+export function mountTable(container, { columns, rows, sort, caption, rowClass, limit = 10, noun = 'rows', detail = null, onSort = null, phone = 'cards' }) {
     let state = { rows, sort: sort || null, page: 1, widths: null, minHeight: 0, open: new Set(detail?.open || []) };
     // Mounting again into the same box replaces the earlier table's listeners (else a click would toggle twice).
     container._mountTable?.abort();
@@ -276,8 +284,8 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
             <tbody>${list.length === 0 ? `<tr><td colspan="${columns.length}" class="muted center">No data</td></tr>` : list.map(r => {
                 const id = detail ? String(detail.id(r)) : null;
                 const open = withDetail && id != null && state.open.has(id);
-                const toggle = detail ? `<button type="button" class="row-toggle" data-expand="${esc(id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} details for ${esc(detail.label(r))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>` : '';
-                return `<tr class="${[rowClass ? rowClass(r) : '', open ? 'is-open' : ''].join(' ')}">${columns.map((c, i) =>
+                const toggle = detail ? `<button type="button" class="row-toggle" data-expand="${esc(id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} details for ${esc(detail.label(r))}">${CHEVRON}</button>` : '';
+                return `<tr class="${[rowClass ? rowClass(r) : '', open ? 'is-open' : '', detail ? 'expandable' : ''].join(' ')}"${detail ? ` data-row="${esc(id)}"` : ''}>${columns.map((c, i) =>
                     `<td class="${[c.num ? 'num' : '', c.sticky ? 'sticky-col' : '', c.className || ''].join(' ')}">${i === 0 && toggle ? `<div class="row-toggle-cell">${toggle}<div class="min-w-0">${c.render ? c.render(r) : esc(c.value(r) ?? '—')}</div></div>` : c.render ? c.render(r) : esc(c.value(r) ?? '—')}</td>`).join('')}</tr>${open
                     ? `<tr class="row-detail"><td colspan="${columns.length}"><div class="row-detail-inner">${detail.render(r)}</div></td></tr>` : ''}`;
             }).join('')}</tbody>
@@ -296,7 +304,48 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         return widths;
     };
 
+    const cell = (c, r) => c.render ? c.render(r) : esc(c.value(r) ?? '—');
+    const modeBar = (cards) => `<div class="tcards-mode seg" role="group" aria-label="Show as" data-tmode>
+        <button type="button" data-value="cards" aria-pressed="${cards}">Cards</button><button type="button" data-value="table" aria-pressed="${!cards}">Table</button></div>`;
+    const cardsHtml = (list) => {
+        const sortable = columns.filter(c => c.sortable !== false);
+        const key = state.sort ? columns.find(c => c.key === state.sort.key) : null;
+        // The card's title is the pinned (player) column when there is one.
+        const first = columns.find(c => c.sticky) || columns.find(c => !c.num && c.label) || columns[0];
+        const shownKey = key && key !== first ? key : null;
+        const bar = `<div class="tcards-bar">
+            ${sortable.length > 1 ? `<label class="tcards-sort"><span>Sort</span><select class="select" data-tsort>${state.sort ? '' : '<option value="" selected>Default</option>'}${sortable.map(c =>
+                `<option value="${esc(c.key)}" ${state.sort?.key === c.key ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+            <button type="button" class="tcards-dir" data-tdir aria-label="${state.sort?.dir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}">${state.sort?.dir === 'asc' ? '↑' : '↓'}</button>` : ''}
+            ${modeBar(true)}</div>`;
+        if (!list.length) return `${bar}<p class="muted center tcards-empty">No data</p>`;
+        return `${bar}<ul class="tcards" aria-label="${esc(caption || noun)}">${list.map(r => {
+            const id = detail ? String(detail.id(r)) : null;
+            const open = id != null && state.open.has(id);
+            const rest = columns.filter(c => c !== first && c !== shownKey && c.phone !== false);
+            return `<li class="tcard ${rowClass ? rowClass(r) : ''} ${open ? 'is-open' : ''} ${detail ? 'expandable' : ''}"${detail ? ` data-row="${esc(id)}"` : ''}>
+                <div class="tcard-head">
+                    ${detail ? `<button type="button" class="row-toggle" data-expand="${esc(id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} details for ${esc(detail.label(r))}">${CHEVRON}</button>` : ''}
+                    <div class="tcard-title">${cell(first, r)}</div>
+                    ${shownKey ? `<div class="tcard-key"><span class="tcard-key-label">${esc(shownKey.label)}</span><span class="tcard-key-val">${cell(shownKey, r)}</span></div>` : ''}
+                </div>
+                ${rest.length ? `<dl class="tcard-grid">${rest.map(c => `<div class="${c.className === 'wrap' || !c.label ? 'wide' : c.cardWide ? 'span2' : ''}">${c.label ? `<dt>${esc(c.label)}</dt>` : ''}<dd>${cell(c, r)}</dd></div>`).join('')}</dl>` : ''}
+                ${open ? `<div class="tcard-detail">${detail.render(r)}</div>` : ''}
+            </li>`;
+        }).join('')}</ul>`;
+    };
+    const asCards = () => phone !== 'table' && window.matchMedia(PHONE).matches && phoneCards();
+
     const render = () => {
+        if (asCards()) {
+            // Cards are taller than rows: fewer per page.
+            const per = Math.min(limit, 20);
+            const all = sorted();
+            state.page = Math.min(state.page, Math.max(1, Math.ceil(all.length / per)));
+            const list = all.slice((state.page - 1) * per, state.page * per);
+            container.innerHTML = `${cardsHtml(list)}${pagerHtml(state.page, per, all.length, noun, true)}`;
+            return;
+        }
         const all = sorted();
         const paged = all.length > limit;
         state.page = Math.min(state.page, Math.max(1, Math.ceil(all.length / limit)));
@@ -304,7 +353,8 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         if (paged && !state.widths) state.widths = measure(all);
         // Redrawing replaces the scroll box: keep the reader where they had scrolled sideways.
         const scrollX = container.querySelector('.table-wrap')?.scrollLeft || 0;
-        container.innerHTML = `<div class="table-wrap">${tableHtml(list, paged ? state.widths : null)}</div>${pagerHtml(state.page, limit, all.length, noun, isNarrow(container))}`;
+        const switchBack = phone !== 'table' && window.matchMedia(PHONE).matches ? `<div class="tcards-bar">${modeBar(false)}</div>` : '';
+        container.innerHTML = `${switchBack}<div class="table-wrap">${tableHtml(list, paged ? state.widths : null)}</div>${pagerHtml(state.page, limit, all.length, noun, isNarrow(container))}`;
         const wrap = container.querySelector('.table-wrap');
         if (scrollX && wrap) wrap.scrollLeft = scrollX;
         // Open details are as wide as the visible box, not the whole table.
@@ -324,8 +374,40 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
     window.addEventListener('resize', onResize, { signal });
     onPage(container, () => state, render, signal);
 
+    // Cards / Table applies to every table on the page.
+    window.addEventListener('tablemode', () => { state.widths = null; state.minHeight = 0; render(); }, { signal });
+    container.addEventListener('change', (e) => {
+        if (!e.target.matches('[data-tsort]')) return;
+        const col = columns.find(c => c.key === e.target.value);
+        if (!col) return;
+        state.sort = { key: col.key, dir: col.num ? 'desc' : 'asc' };
+        onSort?.(state.sort);
+        state.page = 1;
+        render();
+        container.querySelector('[data-tsort]')?.focus();
+    }, { signal });
+
     container.addEventListener('click', (e) => {
-        const ex = e.target.closest('[data-expand]');
+        const mode = e.target.closest('[data-tmode] button[data-value]');
+        if (mode) {
+            prefs.set('phoneTables', mode.dataset.value);
+            window.dispatchEvent(new Event('tablemode'));
+            container.querySelector(`[data-tmode] [data-value="${mode.dataset.value}"]`)?.focus();
+            return;
+        }
+        if (e.target.closest('[data-tdir]')) {
+            if (!state.sort) return;
+            state.sort = { ...state.sort, dir: state.sort.dir === 'asc' ? 'desc' : 'asc' };
+            onSort?.(state.sort);
+            state.page = 1;
+            render();
+            container.querySelector('[data-tdir]')?.focus();
+            return;
+        }
+        // A click anywhere on an expandable row opens it, except on its links and controls.
+        const rowEl = e.target.closest('[data-row]');
+        const onControl = e.target.closest('a, button, input, select, label, summary, .row-detail, .tcard-detail');
+        const ex = e.target.closest('[data-expand]') || (rowEl && !onControl && !getSelection()?.toString() ? rowEl.querySelector('[data-expand]') : null);
         if (ex) {
             const id = ex.dataset.expand;
             if (state.open.has(id)) state.open.delete(id); else state.open.add(id);

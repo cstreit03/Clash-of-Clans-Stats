@@ -40,7 +40,7 @@ function columnDefs(state, gamesSeason) {
     return [
         // Activity
         { key: 'last', group: 'Activity', label: 'Last active', value: r => r.daysSince ?? 9999, out: r => r.lastActive || '', render: r => lastActiveCell(r, state.inactiveAfter) },
-        { key: 'days', group: 'Activity', label: 'Days active', value: r => r.activeDays / r.trackedDays, out: r => `${r.activeDays}/${r.trackedDays}`, render: stripCell },
+        { key: 'days', group: 'Activity', label: 'Days active', cardWide: true, value: r => r.activeDays / r.trackedDays, out: r => `${r.activeDays}/${r.trackedDays}`, render: stripCell },
         { key: 'joined', group: 'Activity', label: 'Joined', value: r => r.joined || '', out: r => r.joined || 'before tracking', render: r => r.joined ? fmtDay(r.joined) : '<span class="muted">before tracking</span>' },
         // War
         { key: 'wars', group: 'War', label: 'Wars', num: true, value: r => r.war.wars.length },
@@ -50,7 +50,7 @@ function columnDefs(state, gamesSeason) {
         { key: 'triple', group: 'War', label: '3★ rate', num: true, value: r => r.war.tripleRate, render: r => pct(r.war.tripleRate) },
         { key: 'avgDest', group: 'War', label: 'Avg %', title: 'Average destruction per war attack', num: true, value: r => r.war.avgDest, render: r => r.war.avgDest == null ? dash : `${num(r.war.avgDest, 1)}%` },
         { key: 'updown', group: 'War', label: 'Up / down', title: 'War attacks on a higher / lower Town Hall', num: true, value: r => r.war.used ? r.war.up - r.war.down : null, out: r => r.war.used ? `+${r.war.up} / −${r.war.down}` : '', render: r => r.war.used ? `+${r.war.up} <span class="muted">/</span> −${r.war.down}` : dash },
-        { key: 'lastMissed', group: 'War', label: 'Last missed', value: r => r.lastMissed?.date || '', out: r => r.lastMissed ? `${r.lastMissed.date} ${warName(r.lastMissed)} vs ${r.lastMissed.opponent}` : '',
+        { key: 'lastMissed', group: 'War', label: 'Last missed', cardWide: true, value: r => r.lastMissed?.date || '', out: r => r.lastMissed ? `${r.lastMissed.date} ${warName(r.lastMissed)} vs ${r.lastMissed.opponent}` : '',
             render: r => r.lastMissed ? `<span class="down">${fmtDay(r.lastMissed.date)}</span><p class="act-sub muted">${esc(warName(r.lastMissed))} vs ${esc(r.lastMissed.opponent)}</p>` : dash },
         // CWL
         { key: 'cwlAtk', group: 'CWL', label: 'CWL attacks', num: true, value: r => r.cwl.avail ? r.cwl.used / r.cwl.avail : null, out: r => r.cwl.avail ? `${r.cwl.used}/${r.cwl.avail}` : '', render: r => fracCell(r.cwl) },

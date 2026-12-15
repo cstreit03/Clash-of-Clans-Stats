@@ -654,7 +654,7 @@ const REPORTS = [
                 { key: 'total', label: 'Total', num: true, value: r => r.total, render: r => `<b>${num(r.total)}</b>` }
             ];
             mountTable(body.querySelector('#rdTable'), { columns: wkCols, rows: [...raids].reverse(), caption: 'Raid Weekends', noun: 'weekends' });
-            const mx = mountTable(body.querySelector('#rdMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Capital gold by player', noun: 'players' });
+            const mx = mountTable(body.querySelector('#rdMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Capital gold by player', noun: 'players', phone: 'table' });
             return {
                 xlsx: () => exportExcel('Raid Weekends', [{ name: 'Weekends', ...tableData(wkCols, [...raids].reverse()) }, { name: 'Gold by player', ...tableData(mxCols, mx.getSorted()) }], { subtitle: `${raids.length} weekends` }),
                 pdf: () => exportPdf('Raid Weekends', `${raids.length} weekends`, [{ title: 'Weekends', ...tableData(wkCols, [...raids].reverse()) }, { title: 'Gold by player', ...tableData(mxCols, mx.getSorted()) }], { charts: [body.querySelector('#rdChart')] })
@@ -737,7 +737,7 @@ const REPORTS = [
             const ssVisible = ssCols.filter(c => !c.hidden);
             const newestFirst = [...summary].reverse();
             mountTable(body.querySelector('#cgSeasons'), { columns: ssVisible, rows: newestFirst, sort: { key: 'season', dir: 'desc' }, caption: 'Clan Games', noun: 'Clan Games' });
-            const mx = mountTable(body.querySelector('#cgMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Clan Games points by player', noun: 'players' });
+            const mx = mountTable(body.querySelector('#cgMatrix'), { columns: mxCols, rows: matrix, sort: { key: 'total', dir: 'desc' }, caption: 'Clan Games points by player', noun: 'players', phone: 'table' });
 
             bindToggle(body, 'count', v => { s.count = v; s.rerender(); });
             bindToggle(body, 'current', v => { s.current = v; s.rerender(); });
