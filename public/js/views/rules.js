@@ -141,11 +141,23 @@ function mount(body) {
         </section>`;
     };
 
-    const bonusHtml = () => `<section class="card" aria-labelledby="ru-b-h">
+    const bonusHtml = () => {
+        const b = draft.bonus || { rankBy: 'stars', minAttacks: 4 };
+        const avg = b.rankBy === 'avg';
+        const link = `<a href="#/cwl/${encodeURIComponent(store.cwl?.[0]?.season || '')}/bonus">Clan War League, Bonus medals</a>`;
+        return `<section class="card" aria-labelledby="ru-b-h">
         <div class="card-head"><h2 class="card-title" id="ru-b-h">CWL bonus medals</h2></div>
-        <ol class="bn-steps"><li><b>Most stars</b> across the season.</li><li><b>Then +/−:</b> attacks up minus attacks down.</li><li><b>Then average destruction.</b></li></ol>
-        <p class="note">A missed attack rules a player out. See the ranking on <a href="#/cwl/${encodeURIComponent(store.cwl?.[0]?.season || '')}/bonus">Clan War League, Bonus medals</a>.</p>
+        ${editor ? `<div class="stack" style="gap:10px;margin-bottom:12px">
+            <p class="field-label">Rank by default</p>
+            <div class="seg" role="group" aria-label="Rank bonus medals by" data-seg="bnDefault">
+                <button type="button" data-bonus-rank="stars" aria-pressed="${!avg}">Total stars</button>
+                <button type="button" data-bonus-rank="avg" aria-pressed="${avg}">Stars per attack</button></div>
+            ${avg ? `<label class="check">At least <select class="select" data-bonus-min style="width:auto;height:32px">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option ${n === b.minAttacks ? 'selected' : ''}>${n}</option>`).join('')}</select> attacks to qualify</label>` : ''}
+        </div>` : ''}
+        <ol class="bn-steps"><li>${avg ? `<b>Most stars per attack</b> (at least ${b.minAttacks} attacks). Fair to players who were rested.` : '<b>Most stars</b> across the season. Rewards playing every round.'}</li><li><b>Then +/−:</b> attacks up minus attacks down.</li><li><b>Then average destruction.</b></li></ol>
+        <p class="note">A missed attack rules a player out. Leaders can switch the ranking for a season and untick players who don't need a medal on ${link}.</p>
     </section>`;
+    };
 
     const saveBar = () => editor ? `<div class="row-wrap ru-savebar">
         <button type="button" class="btn btn-primary" data-ru-save ${dirty ? '' : 'disabled'}>Save rules</button>
@@ -175,6 +187,9 @@ function mount(body) {
             else r[f] = t.value;
             markDirty();
             if (f === 'metric' || f === 'enabled') draw();
+        } else if (t.matches('[data-bonus-min]')) {
+            draft.bonus = { ...(draft.bonus || { rankBy: 'avg' }), minAttacks: Number(t.value) };
+            markDirty(); draw();
         } else if (t.dataset.rem) {
             draft.reminders[t.dataset.rem] = t.checked;
             markDirty();
@@ -183,7 +198,10 @@ function mount(body) {
     body.addEventListener('click', async (e) => {
         const t = e.target.closest('button');
         if (!t) return;
-        if (t.dataset.role) {
+        if (t.dataset.bonusRank) {
+            draft.bonus = { minAttacks: 4, ...(draft.bonus || {}), rankBy: t.dataset.bonusRank };
+            dirty = true; draw();
+        } else if (t.dataset.role) {
             const r = ruleAt(t);
             const on = t.getAttribute('aria-pressed') !== 'true';
             r.appliesTo = on ? [...new Set([...r.appliesTo, t.dataset.role])] : r.appliesTo.filter(x => x !== t.dataset.role);

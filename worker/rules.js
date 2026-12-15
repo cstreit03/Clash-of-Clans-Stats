@@ -39,6 +39,8 @@ export const DEFAULT_CONFIG = {
         { id: 'demote-cwl', metric: 'cwl_missed', value: 1, action: 'demote', appliesTo: ['admin'], enabled: true, note: '' }
     ],
     reminders: { enabled: false, hours: [4, 1, 0.5], includeCwl: true, mention: true },
+    // CWL bonus medals: rank by total stars ('stars') or stars per attack ('avg', with a minimum of attacks).
+    bonus: { rankBy: 'stars', minAttacks: 4 },
     updatedAt: null,
     updatedBy: null
 };
@@ -48,7 +50,9 @@ const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const conflict = () => new HttpError(409, 'Someone else changed the rules; reload to see their changes.');
 
 export async function getConfig(db) {
-    return (await getMeta(db, 'clan_rules')) || structuredClone(DEFAULT_CONFIG);
+    const saved = await getMeta(db, 'clan_rules');
+    // Rules saved before a setting existed get its default.
+    return saved ? { ...saved, bonus: saved.bonus || { ...DEFAULT_CONFIG.bonus } } : structuredClone(DEFAULT_CONFIG);
 }
 
 async function webhookUrl(env) {
@@ -91,14 +95,23 @@ function validateReminders(r) {
     return { enabled: r.enabled === true, hours, includeCwl: r.includeCwl !== false, mention: r.mention !== false };
 }
 
-/** PUT /api/rules: body { rules, reminders, expectedUpdatedAt }. */
+function validateBonus(b) {
+    if (!isObj(b)) throw bad('bonus must be an object.');
+    if (b.rankBy !== 'stars' && b.rankBy !== 'avg') throw bad('bonus.rankBy must be "stars" or "avg".');
+    const min = Number(b.minAttacks ?? DEFAULT_CONFIG.bonus.minAttacks);
+    if (!Number.isInteger(min) || min < 1 || min > 7) throw bad('bonus.minAttacks must be a whole number from 1 to 7.');
+    return { rankBy: b.rankBy, minAttacks: min };
+}
+
+/** PUT /api/rules: body { rules, reminders, bonus, expectedUpdatedAt }. */
 export async function putRules(env, req, user, now = new Date()) {
     const body = await readJson(req);
-    if (!isObj(body)) throw bad('Send { rules, reminders, expectedUpdatedAt }.');
+    if (!isObj(body)) throw bad('Send { rules, reminders, bonus, expectedUpdatedAt }.');
     if (!Array.isArray(body.rules) || body.rules.length > MAX_RULES) throw bad(`rules must be a list of at most ${MAX_RULES}.`);
     const rules = body.rules.map(validateRule);
     if (new Set(rules.map(r => r.id)).size !== rules.length) throw bad('Two rules share an id.');
     const reminders = validateReminders(body.reminders ?? DEFAULT_CONFIG.reminders);
+    const bonus = validateBonus(body.bonus ?? DEFAULT_CONFIG.bonus);
     await assertSettled(env.DB, user, now);
 
     const db = env.DB;
@@ -107,7 +120,7 @@ export async function putRules(env, req, user, now = new Date()) {
     if ((current?.updatedAt ?? null) !== expected) throw conflict();
     let at = now.toISOString();
     if (current?.updatedAt && at <= current.updatedAt) at = new Date(Date.parse(current.updatedAt) + 1).toISOString();
-    const saved = { rules, reminders, updatedAt: at, updatedBy: { tag: user.tag, name: user.name } };
+    const saved = { rules, reminders, bonus, updatedAt: at, updatedBy: { tag: user.tag, name: user.name } };
     // Conditional write: only replaces the version the client loaded.
     const r = current
         ? await db.prepare("UPDATE meta SET value = ? WHERE key = 'clan_rules' AND json_extract(value, '$.updatedAt') = ?").bind(JSON.stringify(saved), current.updatedAt).run()

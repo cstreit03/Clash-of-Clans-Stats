@@ -284,8 +284,8 @@ export async function loadRules() {
     store.rules = await rulesRequest('GET');
     return store.rules;
 }
-export async function saveRules({ rules, reminders }) {
-    const saved = await rulesRequest('PUT', '', { rules, reminders, expectedUpdatedAt: store.rules?.config?.updatedAt ?? null });
+export async function saveRules({ rules, reminders, bonus }) {
+    const saved = await rulesRequest('PUT', '', { rules, reminders, bonus, expectedUpdatedAt: store.rules?.config?.updatedAt ?? null });
     store.rules.config = saved;
     return saved;
 }

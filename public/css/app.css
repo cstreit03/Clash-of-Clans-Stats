@@ -978,3 +978,8 @@ details.disclosure > div { padding-bottom: 14px; }
 .table tr.lu-diff td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 /* A highlighted row's pinned column: the highlight over an opaque surface, so scrolled cells don't show through. */
 .table tr.highlight td.sticky-col { background: linear-gradient(var(--accent-bg), var(--accent-bg)), var(--surface); }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.bn-mode { padding: 0 0 14px; gap: 12px; align-items: center; }
+.bn-mode .check { height: auto; }
+.bn-mode .select { width: auto; height: 32px; }
+.bn-pick { display: inline-flex; align-items: center; gap: 6px; }

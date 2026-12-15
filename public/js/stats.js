@@ -302,11 +302,14 @@ export function ourWarLogSummary(entries = store.history?.warlog || []) {
 export { cocDay };
 
 /**
- * CWL bonus medal ranking: most stars first; ties go to more attacks up than down (an attack on a
- * higher Town Hall is +, a lower one −, the same is neither), then higher average destruction.
- * A missed attack rules a player out. Attacks still to come (pending) don't count yet.
+ * CWL bonus medal ranking, by `rankBy`:
+ * - 'stars': most total stars (rewards playing every round)
+ * - 'avg': most stars per attack, for players with at least `minAttacks` attacks
+ * Ties go to more attacks up than down (an attack on a higher Town Hall is +, a lower one −,
+ * the same is neither), then higher average destruction. A missed attack rules a player out.
+ * Attacks still to come (pending) don't count yet.
  */
-export function cwlBonusRanking(season) {
+export function cwlBonusRanking(season, { rankBy = 'stars', minAttacks = 0 } = {}) {
     const rows = cwlAttackRows(season);
     const map = new Map();
     for (const r of rows) {
@@ -322,14 +325,20 @@ export function cwlBonusRanking(season) {
         if (r.pending) p.pending++;
         map.set(r.tag, p);
     }
-    const list = [...map.values()].map(p => ({ ...p, net: p.up - p.down, avgDestruction: p.attacks ? p.destruction / p.attacks : 0, eligible: p.missed === 0 && p.attacks > 0 }));
-    list.sort((a, b) => (b.eligible - a.eligible) || (b.stars - a.stars) || (b.net - a.net) || (b.avgDestruction - a.avgDestruction) || a.name.localeCompare(b.name));
+    const byAvg = rankBy === 'avg';
+    const list = [...map.values()].map(p => {
+        const out = p.missed > 0 ? 'missed' : !p.attacks ? 'none' : byAvg && p.attacks < minAttacks ? 'few' : null;
+        return { ...p, net: p.up - p.down, avgStars: p.attacks ? p.stars / p.attacks : 0, avgDestruction: p.attacks ? p.destruction / p.attacks : 0, eligible: !out, out };
+    });
+    // Per-attack averages are compared to two decimals, so 2.333… and 2.33 count as a tie.
+    const main = (p) => byAvg ? Math.round(p.avgStars * 100) : p.stars;
+    list.sort((a, b) => (b.eligible - a.eligible) || (main(b) - main(a)) || (b.net - a.net) || (b.avgDestruction - a.avgDestruction) || a.name.localeCompare(b.name));
     let rank = 0;
     for (const p of list) p.rank = p.eligible ? ++rank : null;
     // Note where a tie on stars was settled, so the table can say why.
     for (let i = 1; i < list.length; i++) {
         const a = list[i - 1], b = list[i];
-        if (!a.eligible || !b.eligible || a.stars !== b.stars) continue;
+        if (!a.eligible || !b.eligible || main(a) !== main(b)) continue;
         b.tieNote = a.net !== b.net ? 'net' : (a.avgDestruction !== b.avgDestruction ? 'dest' : 'name');
     }
     return list;
