@@ -1,6 +1,6 @@
 /**
  * Clan War League: standings, our rounds, and the member scorecard.
- * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard, #/cwl/<season>/bonus
+ * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard, #/cwl/<season>/lineup, #/cwl/<season>/bonus
  */
 import { store } from '../store.js';
 import { esc, assetUrl, fmtSeason, fmtDay, parseCoc, warPhase } from '../util.js';
@@ -10,6 +10,7 @@ import { bindExports, exportExcel, exportPdf } from '../export.js';
 import { warHero, phaseBadge, resultBadge, fillPredictions, startCountdowns } from './warParts.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
 import { bonusHtml, mountBonus } from './cwlBonus.js';
+import { lineupHtml, mountLineup } from './cwlLineupView.js';
 
 function ordinal(n) {
     const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
@@ -45,7 +46,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             </div>
         </div>
         <div class="stack">
-            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }, { value: 'bonus', label: 'Bonus medals' }], tab, { submenu: true })}
+            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }, { value: 'lineup', label: 'Lineup planner' }, { value: 'bonus', label: 'Bonus medals' }], tab, { submenu: true })}
             <div id="cwlBody"></div>
         </div>`;
 
@@ -54,7 +55,10 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
     const body = root.querySelector('#cwlBody');
     let exporters;
 
-    if (tab === 'bonus') {
+    if (tab === 'lineup') {
+        body.innerHTML = `<div class="stack">${lineupHtml()}</div>`;
+        exporters = mountLineup(body, season);
+    } else if (tab === 'bonus') {
         body.innerHTML = `<div class="stack">${bonusHtml()}</div>`;
         exporters = mountBonus(body, season);
     } else if (tab === 'scorecard') {

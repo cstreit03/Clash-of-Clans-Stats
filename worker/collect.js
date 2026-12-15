@@ -119,7 +119,7 @@ async function run(env, { warOnly, bootstrap, manual }) {
     return report;
 }
 
-/** Trims other clans' CWL wars and the groups' member lists stored before trimming existed (runs once). */
+/** Slims other clans' CWL wars and the groups' rosters stored before trimming existed (runs once). */
 async function trimStoredCwl(db) {
     if (await getMeta(db, 'cwl_trimmed')) return 'done';
     const wars = (await db.prepare("SELECT id, data FROM wars WHERE kind = 'cwl' AND ours = 0").all()).results;

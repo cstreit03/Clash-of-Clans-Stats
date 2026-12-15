@@ -31,21 +31,35 @@ export async function storeClan(db, clan, date = isoDay()) {
 }
 
 /**
- * Another clan's CWL war, cut down to what the standings need (scores, no
- * line-ups). Our own wars are stored whole.
+ * Another clan's CWL war, cut down to the scores (for the standings) and a slim
+ * line-up with each attack (for the lineup planner's read on opponents). Our own
+ * wars are stored whole.
  */
 export function trimCwlWar(war) {
     const side = (s) => s && {
         tag: s.tag, name: s.name, badgeUrls: s.badgeUrls, clanLevel: s.clanLevel,
-        attacks: s.attacks, stars: s.stars, destructionPercentage: s.destructionPercentage
+        attacks: s.attacks, stars: s.stars, destructionPercentage: s.destructionPercentage,
+        members: slimMembers(s.members, true)
     };
     const { clan, opponent, ...rest } = war;
-    return { ...rest, clan: side(clan), opponent: side(opponent), trimmed: true };
+    return { ...rest, clan: side(clan), opponent: side(opponent), trimmed: 2 };
 }
 
-/** A CWL group without each clan's member list (the dashboard only uses the clans' names, badges and levels). */
+/**
+ * Each player's tag, name and Town Hall (plus, in wars, map position and attacks): what the CWL
+ * lineup planner needs to size up opponents, without the rest of the API's member data.
+ */
+function slimMembers(list, inWar = false) {
+    if (!Array.isArray(list)) return undefined;
+    return list.map(m => inWar
+        ? { tag: m.tag, name: m.name, townhallLevel: m.townhallLevel, mapPosition: m.mapPosition,
+            attacks: (m.attacks || []).map(a => ({ defenderTag: a.defenderTag, stars: a.stars, destructionPercentage: a.destructionPercentage })) }
+        : { tag: m.tag, name: m.name, townHallLevel: m.townHallLevel });
+}
+
+/** A CWL group with each clan's roster cut down to tag, name and Town Hall. */
 export function trimCwlGroup(group) {
-    return { ...group, clans: (group.clans || []).map(({ members, ...c }) => c) };
+    return { ...group, clans: (group.clans || []).map(({ members, ...c }) => ({ ...c, members: slimMembers(members) })) };
 }
 
 /** Saves one war. `opts`: { kind, ours, season, round, warTag, clanTag } */

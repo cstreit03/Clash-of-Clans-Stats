@@ -17,6 +17,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { trimCwlWar } from '../worker/store.js';
 
 /* ---------- deterministic randomness (it is a *seeded* clan, after all) ---------- */
 let seed = 20261119;
@@ -175,6 +176,13 @@ function ourLineup(size, d) {
     const pool = players.filter(p => isMember(p, d)).sort((a, b) => thOn(b, d) - thOn(a, d) || b.skill - a.skill);
     return pool.slice(0, size).map((p, i) => ({ tag: p.tag, name: p.name, townhallLevel: thOn(p, d), mapPosition: i + 1, skill: p.skill, diligence: p.diligence }));
 }
+/** A CWL round's line-up: `size` of the clan's top `size + 5` players, a few of them rested each round. */
+function cwlLineup(size, d) {
+    const pool = ourLineup(size + 5, d);
+    const rest = new Set();
+    while (rest.size < 5) rest.add(pool[int(Math.floor(size / 2), pool.length - 1)].tag);
+    return pool.filter(m => !rest.has(m.tag)).map((m, i) => ({ ...m, mapPosition: i + 1 }));
+}
 function rivalLineup(size, ours, strength) {
     return ours.map((m, i) => ({
         tag: newTag(), name: `Rival ${String(i + 1).padStart(2, '0')}`,
@@ -324,6 +332,7 @@ for (const w of warlog) {
         rounds.push(pairs);
     }
     const groupRounds = [];
+    const rosters = new Map();
     rounds.forEach((pairs, ri) => {
         const prep = seasonStart + ri * DAY, start = prep + DAY, finish = start + DAY;
         const warTags = [];
@@ -332,7 +341,7 @@ for (const w of warlog) {
             warTags.push(warTag);
             const A = clans[a], B = clans[b];
             const d = clamp(dayIndex(start), 0, DAYS);
-            const mk = (c, ref) => c === ourInfo ? ourLineup(size, d) : rivalLineup(size, ref || ourLineup(size, d), c.strength);
+            const mk = (c, ref) => c === ourInfo ? cwlLineup(size, d) : rivalLineup(size, ref || ourLineup(size, d), c.strength);
             const la = mk(A), lb = mk(B, la);
             const { side } = playWar(la, lb, 1);
             const war = {
@@ -342,14 +351,18 @@ for (const w of warlog) {
             };
             const ours = a === 0 || b === 0;
             const id = `cwl_${warTag.slice(1)}`;
-            const stored = ours ? { ...war, timeline: [], opponentProfile: opponentProfile(B, prep) }
-                : { ...war, clan: stripLog(war.clan), opponent: stripLog(war.opponent), trimmed: true };
+            for (const [c, l] of [[A, la], [B, lb]]) {
+                const roster = rosters.get(c.tag) || new Map();
+                for (const m of l) roster.set(m.tag, { tag: m.tag, name: m.name, townHallLevel: m.townhallLevel });
+                rosters.set(c.tag, roster);
+            }
+            const stored = ours ? { ...war, timeline: [], opponentProfile: opponentProfile(B, prep) } : trimCwlWar(war);
             insert('wars', { id, kind: 'cwl', ours: ours ? 1 : 0, season, round: ri + 1, state: 'warEnded', start_time: war.startTime,
                 end_time: war.endTime, data: JSON.stringify(stored), updated_at: iso(finish) });
         }
         groupRounds.push({ warTags });
     });
-    const group = { state: 'ended', season, clans: clans.map(c => ({ tag: c.tag, name: c.name, clanLevel: c.level, badgeUrls: c.badgeUrls })), rounds: groupRounds };
+    const group = { state: 'ended', season, clans: clans.map(c => ({ tag: c.tag, name: c.name, clanLevel: c.level, badgeUrls: c.badgeUrls, members: c === ourInfo ? ourLineup(size + 5, clamp(dayIndex(seasonStart), 0, DAYS)).map(m => ({ tag: m.tag, name: m.name, townHallLevel: m.townhallLevel })) : [...(rosters.get(c.tag)?.values() || [])] })), rounds: groupRounds };
     insert('cwl_groups', { season, state: 'ended', data: JSON.stringify(group), updated_at: iso(seasonStart + 8 * DAY) });
 }
 

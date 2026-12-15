@@ -971,3 +971,8 @@ details.disclosure > div { padding-bottom: 14px; }
 .ru-group + .ru-group { margin-top: 16px; }
 .ru-group-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--text-2); padding: 8px 0; border-bottom: 1px solid var(--line); }
 .ru-line label[style] .input { width: 100%; }
+
+/* ---------- CWL lineup planner ---------- */
+#luControls { align-items: flex-end; }
+.lu-n { font-size: 12px; }
+.table tr.lu-diff td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
