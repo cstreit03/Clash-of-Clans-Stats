@@ -967,7 +967,13 @@ details.disclosure > div { padding-bottom: 14px; }
 .ru-num { width: 96px; }
 .ru-hook { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 8px; }
 .ru-savebar { align-items: center; gap: 10px; }
-@media (max-width: 600px) { .ru-item { flex-wrap: wrap; } .ru-item > .row, .ru-item > .btn { margin-left: auto; } }
+/* Phones: name and reason get the full row (wrapping, never cut off); Done / Skip go underneath on the right. */
+@media (max-width: 600px) {
+    .ru-item { flex-wrap: wrap; row-gap: 8px; }
+    .ru-item .li-main { flex: 1 1 calc(100% - 140px); }
+    .ru-item .li-title, .ru-item .li-sub { white-space: normal; overflow: visible; text-overflow: clip; }
+    .ru-item > .row, .ru-item > .btn { margin-left: auto; }
+}
 .ru-group + .ru-group { margin-top: 16px; }
 .ru-group-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--text-2); padding: 8px 0; border-bottom: 1px solid var(--line); }
 .ru-line label[style] .input { width: 100%; }
