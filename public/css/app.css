@@ -976,3 +976,5 @@ details.disclosure > div { padding-bottom: 14px; }
 #luControls { align-items: flex-end; }
 .lu-n { font-size: 12px; }
 .table tr.lu-diff td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+/* A highlighted row's pinned column: the highlight over an opaque surface, so scrolled cells don't show through. */
+.table tr.highlight td.sticky-col { background: linear-gradient(var(--accent-bg), var(--accent-bg)), var(--surface); }
