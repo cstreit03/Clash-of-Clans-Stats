@@ -87,7 +87,7 @@ if (typeof window !== 'undefined') {
     let lastTag = null;
     window.addEventListener('session-change', () => {
         const tag = store.session?.tag || null;
-        if (tag !== lastTag || !store.session) resetWarPlans(store.session ? 'unloaded' : 'signedOut');
+        if (tag !== lastTag || !store.session) { resetWarPlans(store.session ? 'unloaded' : 'signedOut'); store.rules = null; }
         lastTag = tag;
     });
 }
@@ -260,3 +260,42 @@ export function collectError() {
 
 export const members = () => store.clan?.memberList || [];
 export const ourTag = () => store.clan?.tag;
+
+/* ---------------- Clan rules (members read; Leaders and Co-Leaders change) ---------------- */
+
+/** Roles that change the clan rules (the Worker checks this too). */
+export const canEditRules = () => ['leader', 'coLeader'].includes(store.session?.role);
+
+/** { config, webhook?, actions? } once loaded. */
+store.rules = null;
+
+async function rulesRequest(method, path = '', body) {
+    const res = await fetch(`api/rules${path}`, {
+        method, credentials: 'same-origin', cache: 'no-store',
+        headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(method !== 'GET' ? { 'X-Requested-With': 'fetch' } : {}) },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
+    return data;
+}
+
+export async function loadRules() {
+    store.rules = await rulesRequest('GET');
+    return store.rules;
+}
+export async function saveRules({ rules, reminders }) {
+    const saved = await rulesRequest('PUT', '', { rules, reminders, expectedUpdatedAt: store.rules?.config?.updatedAt ?? null });
+    store.rules.config = saved;
+    return saved;
+}
+export async function saveWebhook(url) {
+    store.rules.webhook = await rulesRequest('PUT', '/webhook', { url });
+    return store.rules.webhook;
+}
+export const testWebhook = () => rulesRequest('POST', '/webhook/test', {});
+export async function setRuleAction(key, status) {
+    const r = await rulesRequest('POST', '/actions', { key, status });
+    if (status) store.rules.actions[key] = r; else delete store.rules.actions[key];
+    return r;
+}

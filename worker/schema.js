@@ -56,6 +56,9 @@ export const STATEMENTS = [
     `DROP TABLE IF EXISTS auth_attempts`,
     // Current roles of linked players (and the player being linked). in_clan: 1 in the clan, 0 not in it,
     // -1 the live lookup failed at `checked`.
+    // Clan rules (worker/rules.js): a leader's decision on one "needs action" item. key = ruleId|tag|period;
+    // status 'done' or 'skip'; by is JSON { tag, name }; at is epoch milliseconds.
+    `CREATE TABLE IF NOT EXISTS rule_actions ( key TEXT PRIMARY KEY, status TEXT NOT NULL, by TEXT, at INTEGER NOT NULL )`,
     `CREATE TABLE IF NOT EXISTS role_cache ( tag TEXT PRIMARY KEY, name TEXT, role TEXT, in_clan INTEGER NOT NULL, checked INTEGER NOT NULL )`
 ];
 

@@ -10,6 +10,7 @@ import { setMeta, getMeta, tryLease } from './store.js';
 import * as api from './api.js';
 import * as plans from './plans.js';
 import * as blacklist from './blacklist.js';
+import * as rules from './rules.js';
 import { refreshGames, getClanGames } from './games.js';
 import { requireRole, handleAuth, cleanupAuth, checkCsrf } from './auth.js';
 
@@ -135,6 +136,7 @@ async function handleApi(req, env, url, ctx, meta) {
     // (Accounts, /api/auth/*, are routed in fetch() before this.)
     if (path === 'war-plans' || path.startsWith('war-plans/')) return handlePlans(req, env, path);
     if (path === 'blacklist' || path.startsWith('blacklist/')) return handleBlacklist(req, env, path);
+    if (path === 'rules' || path.startsWith('rules/')) return handleRules(req, env, path);
     if (path === 'sync') return handleSync(req, env, ctx);
     if (req.method !== 'GET') return json({ error: 'method not allowed' }, 405);
 
@@ -210,6 +212,30 @@ async function handleBlacklist(req, env, path) {
         if (alert) return privateJson(await blacklist.handleAlert(db, alert[1], user));
         if (req.method === 'DELETE') return privateJson(await blacklist.deleteEntry(db, rest, user));
         return privateJson(await blacklist.putEntry(env, rest, req, user));
+    } catch (e) {
+        if (isClientError(e)) return privateJson({ error: e.message }, e.status);
+        throw e;
+    }
+}
+
+/**
+ * Clan rules: GET /api/rules for signed-in clan members (leaders also get the
+ * webhook status and their decisions); PUT /api/rules, PUT /api/rules/webhook,
+ * POST /api/rules/webhook/test and POST /api/rules/actions for Leaders and
+ * Co-Leaders. Never cached anywhere (private, no-store, Vary: Cookie).
+ */
+async function handleRules(req, env, path) {
+    const rest = path === 'rules' ? '' : path.slice('rules/'.length);
+    const route = `${req.method} ${rest}`;
+    const known = ['GET ', 'PUT ', 'PUT webhook', 'POST webhook/test', 'POST actions'];
+    if (!known.includes(route)) return privateJson({ error: 'method not allowed' }, 405);
+    try {
+        if (route === 'GET ') return privateJson(await rules.getRules(env, await requireRole(req, env, MEMBER_ROLES)));
+        const user = await requireRole(req, env, EDITOR_ROLES);
+        if (route === 'PUT ') return privateJson(await rules.putRules(env, req, user));
+        if (route === 'PUT webhook') return privateJson(await rules.putWebhook(env, req, user));
+        if (route === 'POST webhook/test') return privateJson(await rules.testWebhook(env, req, user));
+        return privateJson(await rules.putAction(env, req, user));
     } catch (e) {
         if (isClientError(e)) return privateJson({ error: e.message }, e.status);
         throw e;
@@ -305,9 +331,13 @@ export default {
             const at = new Date(event.scheduledTime);
             const onTheHour = at.getUTCMinutes() < 5;
             if (onTheHour) await cleanupAuth(env.DB).catch(e => console.error('auth cleanup', e?.message));
+            const reminderSoon = await rules.remindersDue(env.DB, at.getTime()).catch(() => false);
             const r = onTheHour ? await collect(env)
-                : await warDeadlineSoon(env.DB, at) ? await collect(env, { warOnly: true }) : null;
+                : (reminderSoon || await warDeadlineSoon(env.DB, at)) ? await collect(env, { warOnly: true }) : null;
             if (r) console.log('collect', r.skipped || JSON.stringify(r.steps));
+            // Discord reminders for attacks left, after the war was refreshed.
+            const sent = await rules.sendReminders(env, at.getTime()).catch(e => `error: ${e?.message}`);
+            if (sent) console.log('reminders', sent);
             if (!onTheHour) {
                 const g = await refreshGames(env, at).catch(e => `error: ${e?.message}`);
                 if (g) console.log('clan games', g);

@@ -70,7 +70,7 @@ function attacksLeftCard(war, phase, apm) {
         : `Ends ${fmtWhen(parseCoc(war.endTime))}. Red: hasn't attacked at all.`;
     return `<section class="card left-card" aria-labelledby="left-h">
         <div class="card-head"><div><h2 class="card-title" id="left-h">${title}</h2><p class="card-sub">${sub}</p></div>
-            ${ended ? '' : '<a class="btn" href="#/rules#reminders">Set up reminders</a>'}</div>
+            ${ended ? '' : '<a class="btn" href="#/rules">Set up reminders</a>'}</div>
         <ul class="left-list">${owing.map(({ m, left }) => `<li class="${left === apm ? 'none' : ''}">
             <span class="pos">#${m.mapPosition}</span><img class="th-sm" src="${thImg(m.townhallLevel)}" alt="TH${m.townhallLevel}">
             <a class="li-title" href="#/members/${encodeURIComponent(m.tag)}">${esc(m.name)}</a>

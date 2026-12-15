@@ -944,3 +944,30 @@ details.disclosure > div { padding-bottom: 14px; }
 .left-list .li-title:hover { text-decoration: underline; }
 .left-n { font-size: 13px; color: var(--warn); font-weight: 600; flex: none; }
 .left-list li.none .left-n, .left-list li.none .li-title { color: var(--bad); }
+
+/* ---------- Clan rules ---------- */
+.btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn-ghost:hover { background: var(--surface-2); border-color: var(--line); color: var(--text); }
+.field-label { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.04em; }
+.ru-list, .ru-rules { list-style: none; margin: 0; padding: 0; }
+.ru-item, .ru-rule { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.ru-item:last-child, .ru-rule:last-child { border-bottom: 0; }
+.ru-item .li-main, .ru-rule .li-main { flex: 1; min-width: 0; }
+.ru-item .li-title a { color: var(--text); text-decoration: none; }
+.ru-item .li-title a:hover { text-decoration: underline; }
+.ru-item.handled { opacity: 0.75; }
+.ru-item > .badge, .ru-rule > .badge { min-width: 64px; justify-content: center; }
+.ru-edit { align-items: flex-start; padding: 16px 0; }
+.ru-edit.off .ru-fields { opacity: 0.6; }
+.ru-switch { padding-top: 8px; }
+.ru-fields { flex: 1; min-width: 0; display: grid; gap: 10px; }
+.ru-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ru-line .select { min-width: 0; }
+.ru-num { width: 96px; }
+.ru-hook { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 8px; }
+.ru-savebar { align-items: center; gap: 10px; }
+@media (max-width: 600px) { .ru-item { flex-wrap: wrap; } .ru-item > .row, .ru-item > .btn { margin-left: auto; } }
+.ru-group + .ru-group { margin-top: 16px; }
+.ru-group-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--text-2); padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ru-line label[style] .input { width: 100%; }

@@ -32,6 +32,8 @@ COC_API_BASE = "https://cocproxy.royaleapi.dev/v1"
 #   COC_API_TOKEN          - Clash of Clans API token
 #   DISCORD_CLIENT_ID      - Discord application's client ID (for "Sign in with Discord")
 #   DISCORD_CLIENT_SECRET  - Discord application's client secret
+#   DISCORD_WEBHOOK_URL    - optional: the Discord channel webhook for war reminders (leaders can
+#                            also paste one on the Clan rules page; this secret wins when set)
 #   SITE_ORIGIN            - the site's address, e.g. https://clash.example.com (no trailing
 #                            slash); the Discord redirect is SITE_ORIGIN/api/auth/discord/callback.
 #                            Not secret, so it can also be a dashboard Text variable
