@@ -33,10 +33,12 @@ export function warHero(war, { link = true, title = '', review = false } = {}) {
     const scoreClass = res === 'win' ? 'up' : res === 'loss' ? 'down' : '';
     const label = phase === 'preparation' ? 'Battle starts in' : 'Ends in';
     const predicted = phase === 'preparation' || phase === 'inWar' || (review && phase === 'ended');
+    const apm = war.attacksPerMember || 2;
+    const leftCount = phase === 'inWar' ? (war.clan.members || []).reduce((s, m) => s + Math.max(0, apm - (m.attacks || []).length), 0) : 0;
 
     return `<section class="card war-hero" aria-label="${esc(title || `War against ${war.opponent.name}`)}">
         <div class="war-hero-top">
-            <div class="row-wrap">${phaseBadge(phase, war.kind, war.round)}${resultBadge(res)}</div>
+            <div class="row-wrap">${phaseBadge(phase, war.kind, war.round)}${resultBadge(res)}${leftCount ? `<span class="badge warn" title="Attacks our members still have to use">${leftCount} attack${leftCount === 1 ? '' : 's'} left</span>` : ''}</div>
             <span class="countdown">${target ? `${label} <span data-countdown="${target.getTime()}">${countdown(target)}</span>` : fmtDate(parseCoc(war.endTime))}</span>
         </div>
         <div class="scoreboard">

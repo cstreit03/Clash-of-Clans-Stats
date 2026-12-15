@@ -51,6 +51,33 @@ function matchupRow(ours, theirs) {
     </div>`;
 }
 
+/**
+ * Who still has attacks to use (battle day), or who missed attacks (war over). Players who haven't
+ * attacked at all come first, in red. Discord reminders are set up on the Clan rules page.
+ */
+function attacksLeftCard(war, phase, apm) {
+    if (phase !== 'inWar' && phase !== 'ended') return '';
+    const owing = war.clan.members
+        .map(m => ({ m, left: Math.max(0, apm - (m.attacks || []).length) }))
+        .filter(x => x.left > 0)
+        .sort((a, b) => b.left - a.left || a.m.mapPosition - b.m.mapPosition);
+    if (!owing.length) return phase === 'inWar'
+        ? '<section class="card left-card"><p class="note"><b class="up">Every attack used.</b> Nothing left to remind anyone about.</p></section>' : '';
+    const total = owing.reduce((s, x) => s + x.left, 0);
+    const ended = phase === 'ended';
+    const title = ended ? `${total} missed attack${total === 1 ? '' : 's'}` : `${total} attack${total === 1 ? '' : 's'} left`;
+    const sub = ended ? 'These players didn\'t use every attack.'
+        : `Ends ${fmtWhen(parseCoc(war.endTime))}. Red: hasn't attacked at all.`;
+    return `<section class="card left-card" aria-labelledby="left-h">
+        <div class="card-head"><div><h2 class="card-title" id="left-h">${title}</h2><p class="card-sub">${sub}</p></div>
+            ${ended ? '' : '<a class="btn" href="#/rules#reminders">Set up reminders</a>'}</div>
+        <ul class="left-list">${owing.map(({ m, left }) => `<li class="${left === apm ? 'none' : ''}">
+            <span class="pos">#${m.mapPosition}</span><img class="th-sm" src="${thImg(m.townhallLevel)}" alt="TH${m.townhallLevel}">
+            <a class="li-title" href="#/members/${encodeURIComponent(m.tag)}">${esc(m.name)}</a>
+            <span class="left-n">${left === apm && apm > 1 ? 'none used' : `${left} left`}</span></li>`).join('')}</ul>
+    </section>`;
+}
+
 export function render(root, { id }) {
     const war = store.wars.find(w => w.id === id);
     if (!war) {
@@ -91,6 +118,7 @@ export function render(root, { id }) {
                 ${kpi(phase === 'ended' ? 'Missed attacks' : 'Attacks left', left(war.clan.members), `opponent ${left(war.opponent.members)}`, phase === 'ended' && left(war.clan.members) ? 'down' : '')}
                 ${kpi('Bases to clean up', cleanup, `${untouched} not attacked yet`)}
             </div>` : ''}
+            ${attacksLeftCard(war, phase, apm)}
             ${planApplies(war) ? planCardHtml(war) : ''}
             <section class="card" aria-labelledby="roster-h">
                 <div class="card-head"><h2 class="card-title" id="roster-h">Line-up</h2></div>
