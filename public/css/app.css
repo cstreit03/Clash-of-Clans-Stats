@@ -923,3 +923,15 @@ details.disclosure > div { padding-bottom: 14px; }
 /* Facts about a page's subject (a player's tag and role), under its title. */
 .page-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 6px; font-size: 13px; color: var(--muted); }
 .card > .card-head + div[id] > .table-wrap:first-child, .card > .card-head + .table-wrap { margin-top: -16px; }
+
+/* ---------- CWL bonus medals ---------- */
+/* Each round cell: a fixed-width slot either side of the stars, so a +/− marker never shifts the digits. */
+.bn-cell { display: inline-flex; align-items: baseline; justify-content: center; font-variant-numeric: tabular-nums; min-width: 26px; }
+.bn-mark { display: inline-block; width: 9px; font-style: normal; font-weight: 700; text-align: left; font-size: 12px; }
+.bn-mark:first-child { text-align: right; }
+.bn-mark.up { color: var(--good); }
+.bn-mark.down { color: var(--bad); }
+.table td.bn-round, .table th.bn-round { text-align: center; padding-left: 4px; padding-right: 4px; }
+.table tr.bn-out td { color: var(--muted); }
+.bn-medals { width: 88px; font-size: 24px; font-weight: 700; height: 40px; padding: 0 10px; }
+.bn-steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 8px; font-size: 14px; color: var(--text-2); }

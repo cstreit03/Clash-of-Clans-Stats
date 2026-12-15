@@ -1,6 +1,6 @@
 /**
  * Clan War League: standings, our rounds, and the member scorecard.
- * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard
+ * Routes: #/cwl, #/cwl/<season>, #/cwl/<season>/scorecard, #/cwl/<season>/bonus
  */
 import { store } from '../store.js';
 import { esc, assetUrl, fmtSeason, fmtDay, parseCoc, warPhase } from '../util.js';
@@ -9,6 +9,7 @@ import { cwlStandings, warHistory } from '../stats.js';
 import { bindExports, exportExcel, exportPdf } from '../export.js';
 import { warHero, phaseBadge, resultBadge, fillPredictions, startCountdowns } from './warParts.js';
 import { scorecardHtml, mountScorecard } from './cwlScorecard.js';
+import { bonusHtml, mountBonus } from './cwlBonus.js';
 
 function ordinal(n) {
     const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
@@ -44,7 +45,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
             </div>
         </div>
         <div class="stack">
-            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }], tab, { submenu: true })}
+            ${seg('tab', 'CWL view', [{ value: 'standings', label: 'Standings & rounds' }, { value: 'scorecard', label: 'Member scorecard' }, { value: 'bonus', label: 'Bonus medals' }], tab, { submenu: true })}
             <div id="cwlBody"></div>
         </div>`;
 
@@ -53,7 +54,10 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
     const body = root.querySelector('#cwlBody');
     let exporters;
 
-    if (tab === 'scorecard') {
+    if (tab === 'bonus') {
+        body.innerHTML = `<div class="stack">${bonusHtml()}</div>`;
+        exporters = mountBonus(body, season);
+    } else if (tab === 'scorecard') {
         body.innerHTML = `<section class="card" aria-labelledby="sc-h"><div class="card-head"><div><h2 class="card-title" id="sc-h">Member scorecard</h2>
             <p class="card-sub">Every attack per round, scored with the rules below. Sort any column; export to Excel to keep tweaking the scoring.</p></div></div>
             <div class="stack">${scorecardHtml()}</div></section>`;

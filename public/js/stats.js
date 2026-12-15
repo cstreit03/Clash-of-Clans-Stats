@@ -300,3 +300,37 @@ export function ourWarLogSummary(entries = store.history?.warlog || []) {
 }
 
 export { cocDay };
+
+/**
+ * CWL bonus medal ranking: most stars first; ties go to more attacks up than down (an attack on a
+ * higher Town Hall is +, a lower one −, the same is neither), then higher average destruction.
+ * A missed attack rules a player out. Attacks still to come (pending) don't count yet.
+ */
+export function cwlBonusRanking(season) {
+    const rows = cwlAttackRows(season);
+    const map = new Map();
+    for (const r of rows) {
+        const p = map.get(r.tag) || { tag: r.tag, name: r.name, th: r.th, stars: 0, attacks: 0, destruction: 0, up: 0, down: 0, missed: 0, pending: 0, rounds: {} };
+        p.th = Math.max(p.th || 0, r.th || 0);
+        p.rounds[r.round] = r;
+        if (r.stars != null) {
+            p.attacks++; p.stars += r.stars; p.destruction += r.destruction;
+            if (r.thDiff > 0) p.up++;
+            else if (r.thDiff < 0) p.down++;
+        }
+        p.missed += r.missed;
+        if (r.pending) p.pending++;
+        map.set(r.tag, p);
+    }
+    const list = [...map.values()].map(p => ({ ...p, net: p.up - p.down, avgDestruction: p.attacks ? p.destruction / p.attacks : 0, eligible: p.missed === 0 && p.attacks > 0 }));
+    list.sort((a, b) => (b.eligible - a.eligible) || (b.stars - a.stars) || (b.net - a.net) || (b.avgDestruction - a.avgDestruction) || a.name.localeCompare(b.name));
+    let rank = 0;
+    for (const p of list) p.rank = p.eligible ? ++rank : null;
+    // Note where a tie on stars was settled, so the table can say why.
+    for (let i = 1; i < list.length; i++) {
+        const a = list[i - 1], b = list[i];
+        if (!a.eligible || !b.eligible || a.stars !== b.stars) continue;
+        b.tieNote = a.net !== b.net ? 'net' : (a.avgDestruction !== b.avgDestruction ? 'dest' : 'name');
+    }
+    return list;
+}
