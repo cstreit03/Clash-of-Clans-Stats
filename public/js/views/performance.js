@@ -132,6 +132,23 @@ function warDetail(r) {
         </tr>`).join('')}</tbody></table>`;
 }
 
+/** The phone sheet's summary: three key numbers, then the wars they left attacks unused in. */
+function playerSheet(r) {
+    const frac = (x) => x.avail ? `${x.used} of ${x.avail}` : '—';
+    const missed = r.wars.filter(w => w.used < w.apm);
+    const last = r.daysSince == null ? 'no activity seen' : r.daysSince === 0 ? 'active today' : r.daysSince === 1 ? 'last active yesterday' : `last active ${r.daysSince} days ago`;
+    return `<p class="tsheet-sub">${esc(roleNames[r.member.role] || '')} · TH${r.member.townHallLevel} · ${last}</p>
+        <div class="tsheet-tiles">
+            <div><span>War attacks</span><b>${frac(r.war)}</b></div>
+            <div><span>Raid attacks</span><b>${frac(r.raids)}</b></div>
+            <div><span>Clan Games</span><b>${r.games ? num(r.games.points) : '—'}</b></div>
+        </div>
+        <div class="tsheet-sec"><h3>Missed wars <span class="muted">· last ${state.days} days</span></h3>
+            ${missed.length ? `<ul class="tsheet-wars">${missed.map(w => `<li><a href="#/wars/${encodeURIComponent(w.id)}">${fmtDay(w.date)} · ${w.kind === 'cwl' ? `CWL ${w.round ?? ''} ` : ''}vs ${esc(w.opponent)}</a><span class="miss">${w.used} of ${w.apm}</span></li>`).join('')}</ul>`
+                : `<p class="muted">${r.wars.length ? `None: every attack used in ${r.wars.length} war${r.wars.length === 1 ? '' : 's'}.` : 'Not in any war that ended in this period.'}</p>`}
+        </div>`;
+}
+
 export function render(root) {
     if (!store.clan) { root.innerHTML = `<h1 class="sr-only">Performance</h1>${noDataMessage()}`; return; }
     if (state.onlyMissed == null) state.onlyMissed = true;
@@ -245,6 +262,7 @@ export function render(root) {
         const keys = visibleKeys();
         const cols = [
             { key: 'name', label: 'Player', sticky: true, value: r => r.member.name,
+                phoneTitle: r => `<span class="cell-player"><img src="${thImg(r.member.townHallLevel)}" alt="TH${r.member.townHallLevel}"><span class="min-w-0"><b>${esc(r.member.name)}</b><small>${roleNames[r.member.role] || ''}</small></span></span>`,
                 render: r => `<div class="cell-player"><img src="${thImg(r.member.townHallLevel)}" alt="TH${r.member.townHallLevel}" title="TH${r.member.townHallLevel}"><div class="min-w-0"><a href="#/members/${encodeURIComponent(r.member.tag.slice(1))}" title="${esc(r.member.name)}">${esc(r.member.name)}</a><p class="act-role">${roleNames[r.member.role] || ''}</p></div></div>` },
             ...keys.map(k => defs.find(d => d.key === k)).filter(Boolean)
         ];
@@ -258,7 +276,7 @@ export function render(root) {
         table = mountTable(root.querySelector('#actTable'), {
             caption: 'Member performance', limit: 50, noun: 'members', sort,
             rowClass: r => r.flags.some(f => f.key === 'inactive') ? 'act-inactive' : '',
-            detail: { id: r => r.member.tag, label: r => r.member.name, render: warDetail, open },
+            detail: { id: r => r.member.tag, label: r => r.member.name, render: warDetail, sheet: playerSheet, open },
             onSort: s => { sort = s; },
             columns: cols,
             rows: list

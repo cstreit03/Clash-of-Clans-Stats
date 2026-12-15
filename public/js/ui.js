@@ -243,13 +243,81 @@ export function mountPagedList(container, { className = '', pageSize = 10, noun 
  * A toggle button goes in the first column; an open row gets a full-width row under it
  * that stays in view while the table scrolls sideways. Clicking anywhere on the row opens it too.
  *
- * Phones: rows show as cards (first column as the title, the sorted column beside it, the
- * rest as label/value pairs) with a "Sort by" menu. `phone: 'table'` keeps the scrolling table
- * (grids that only read as a grid); everyone can switch with the Cards / Table control.
+ * Phones: one line per row (title and the sorted value); tapping a line opens a sheet from the
+ * bottom with every value (`detail.sheet(row)` adds a summary at its top). The list's heading
+ * picks the sort. `phone: 'table'` keeps the scrolling table (grids that only read as a grid);
+ * everyone can switch between list and table. `phoneTitle(row)` (on the title column) is the
+ * line's title without links, since the whole line is a button.
  */
 const PHONE = '(max-width: 600px)';
+
+/**
+ * The phone sheet: one for the whole page, opened by a list line. Closes with the Close button
+ * (at the bottom, in thumb reach), a tap on the dimmed page, a swipe down, or Escape; focus
+ * goes back to the line that opened it.
+ */
+let sheetEl = null, sheetOpener = null;
+function ensureSheet() {
+    if (sheetEl) return sheetEl;
+    sheetEl = document.createElement('div');
+    sheetEl.className = 'tsheet-layer';
+    sheetEl.hidden = true;
+    sheetEl.innerHTML = `<div class="tsheet-backdrop" data-close></div>
+        <section class="tsheet" role="dialog" aria-modal="true" tabindex="-1">
+            <div class="tsheet-grip" aria-hidden="true"></div>
+            <div class="tsheet-body"></div>
+            <div class="tsheet-foot"><button type="button" class="tsheet-close" data-close>Close</button></div>
+        </section>`;
+    document.body.appendChild(sheetEl);
+    sheetEl.addEventListener('click', (e) => { if (e.target.closest('[data-close]') || e.target.closest('.tsheet-body a[href]')) closeSheet(); });
+    sheetEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); closeSheet(); return; }
+        if (e.key !== 'Tab') return;
+        // Keep keyboard focus inside the sheet while it is open.
+        const f = [...sheetEl.querySelectorAll('.tsheet a[href], .tsheet button, .tsheet input, .tsheet select')].filter(x => !x.disabled);
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f.at(-1).focus(); }
+        else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
+    });
+    // Swipe down (from the grip, or anywhere once the sheet's content is scrolled to the top) closes it.
+    const sheet = sheetEl.querySelector('.tsheet'), body = sheetEl.querySelector('.tsheet-body');
+    let y0 = null, dy = 0;
+    sheet.addEventListener('touchstart', (e) => { y0 = body.scrollTop <= 0 || e.target.closest('.tsheet-grip') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+    sheet.addEventListener('touchmove', (e) => {
+        if (y0 == null) return;
+        dy = Math.max(0, e.touches[0].clientY - y0);
+        sheet.style.transform = dy ? `translateY(${dy}px)` : '';
+    }, { passive: true });
+    sheet.addEventListener('touchend', () => {
+        if (y0 == null) return;
+        sheet.style.transform = '';
+        if (dy > 90) closeSheet();
+        y0 = null; dy = 0;
+    });
+    window.addEventListener('hashchange', () => closeSheet());
+    return sheetEl;
+}
+function openSheet(html, opener, label) {
+    const el = ensureSheet();
+    el.querySelector('.tsheet-body').innerHTML = html;
+    el.querySelector('.tsheet').setAttribute('aria-label', label || 'Details');
+    el.querySelector('.tsheet-body').scrollTop = 0;
+    sheetOpener = opener;
+    el.hidden = false;
+    document.documentElement.classList.add('sheet-open');
+    requestAnimationFrame(() => el.classList.add('show'));
+    el.querySelector('.tsheet').focus({ preventScroll: true });
+}
+function closeSheet() {
+    if (!sheetEl || sheetEl.hidden) return;
+    sheetEl.classList.remove('show');
+    sheetEl.hidden = true;
+    document.documentElement.classList.remove('sheet-open');
+    if (sheetOpener?.isConnected) sheetOpener.focus({ preventScroll: true });
+    sheetOpener = null;
+}
 const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
-const phoneCards = () => prefs.get('phoneTables', 'cards') === 'cards';
+const phoneList = () => prefs.get('phoneTables', 'cards') !== 'table';
 
 export function mountTable(container, { columns, rows, sort, caption, rowClass, limit = 10, noun = 'rows', detail = null, onSort = null, phone = 'cards' }) {
     let state = { rows, sort: sort || null, page: 1, widths: null, minHeight: 0, open: new Set(detail?.open || []) };
@@ -305,45 +373,47 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
     };
 
     const cell = (c, r) => c.render ? c.render(r) : esc(c.value(r) ?? '—');
-    const modeBar = (cards) => `<div class="tcards-mode seg" role="group" aria-label="Show as" data-tmode>
-        <button type="button" data-value="cards" aria-pressed="${cards}">Cards</button><button type="button" data-value="table" aria-pressed="${!cards}">Table</button></div>`;
-    const cardsHtml = (list) => {
-        const sortable = columns.filter(c => c.sortable !== false);
-        const key = state.sort ? columns.find(c => c.key === state.sort.key) : null;
-        // The card's title is the pinned (player) column when there is one.
-        const first = columns.find(c => c.sticky) || columns.find(c => !c.num && c.label) || columns[0];
-        const shownKey = key && key !== first ? key : null;
-        const bar = `<div class="tcards-bar">
-            ${sortable.length > 1 ? `<label class="tcards-sort"><span>Sort</span><select class="select" data-tsort>${state.sort ? '' : '<option value="" selected>Default</option>'}${sortable.map(c =>
-                `<option value="${esc(c.key)}" ${state.sort?.key === c.key ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
-            <button type="button" class="tcards-dir" data-tdir aria-label="${state.sort?.dir === 'asc' ? 'Ascending, switch to descending' : 'Descending, switch to ascending'}">${state.sort?.dir === 'asc' ? '↑' : '↓'}</button>` : ''}
-            ${modeBar(true)}</div>`;
-        if (!list.length) return `${bar}<p class="muted center tcards-empty">No data</p>`;
-        return `${bar}<ul class="tcards" aria-label="${esc(caption || noun)}">${list.map(r => {
-            const id = detail ? String(detail.id(r)) : null;
-            const open = id != null && state.open.has(id);
-            const rest = columns.filter(c => c !== first && c !== shownKey && c.phone !== false);
-            return `<li class="tcard ${rowClass ? rowClass(r) : ''} ${open ? 'is-open' : ''} ${detail ? 'expandable' : ''}"${detail ? ` data-row="${esc(id)}"` : ''}>
-                <div class="tcard-head">
-                    ${detail ? `<button type="button" class="row-toggle" data-expand="${esc(id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} details for ${esc(detail.label(r))}">${CHEVRON}</button>` : ''}
-                    <div class="tcard-title">${cell(first, r)}</div>
-                    ${shownKey ? `<div class="tcard-key"><span class="tcard-key-label">${esc(shownKey.label)}</span><span class="tcard-key-val">${cell(shownKey, r)}</span></div>` : ''}
-                </div>
-                ${rest.length ? `<dl class="tcard-grid">${rest.map(c => `<div class="${c.className === 'wrap' || !c.label ? 'wide' : c.cardWide ? 'span2' : ''}">${c.label ? `<dt>${esc(c.label)}</dt>` : ''}<dd>${cell(c, r)}</dd></div>`).join('')}</dl>` : ''}
-                ${open ? `<div class="tcard-detail">${detail.render(r)}</div>` : ''}
-            </li>`;
+    const modeSwitch = (toTable) => `<button type="button" class="linklike tlist-switch" data-tmode="${toTable ? 'table' : 'cards'}">${toTable ? 'Show as a table' : 'Show as a list'}</button>`;
+    // The line's title column: the pinned (player) column, else the first text column.
+    const titleCol = columns.find(c => c.sticky) || columns.find(c => !c.num && c.label) || columns[0];
+    const rowId = (r) => String(detail ? detail.id(r) : r.tag ?? r.id ?? state.rows.indexOf(r));
+    const listHtml = (list) => {
+        const sortable = columns.filter(c => c.sortable !== false && c.label);
+        const sortCol = state.sort ? columns.find(c => c.key === state.sort.key) : null;
+        const shown = sortCol && sortCol !== titleCol ? sortCol : columns.find(c => c !== titleCol && c.num && c.label) || null;
+        const head = `<div class="tlist-head">
+            <span>${esc(titleCol.label)}</span>
+            ${sortable.length > 1 ? `<span class="tlist-sort">
+                <label><span class="sr-only">Sort by</span><select data-tsort>${state.sort ? '' : '<option value="" selected>Default order</option>'}${sortable.map(c =>
+                    `<option value="${esc(c.key)}" ${state.sort?.key === c.key ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+                ${state.sort ? `<button type="button" class="tlist-dir" data-tdir aria-label="${state.sort.dir === 'asc' ? 'Lowest first; switch to highest first' : 'Highest first; switch to lowest first'}">${state.sort.dir === 'asc' ? '↑' : '↓'}</button>` : ''}
+            </span>` : `<span>${esc(shown?.label || '')}</span>`}
+        </div>`;
+        if (!list.length) return `${head}<p class="muted center tcards-empty">No data</p>`;
+        return `${head}<ul class="tlist" aria-label="${esc(caption || noun)}">${list.map(r => {
+            const title = titleCol.phoneTitle ? titleCol.phoneTitle(r) : esc(titleCol.value(r) ?? '');
+            return `<li><button type="button" class="trow ${rowClass ? rowClass(r) : ''}" data-open="${esc(rowId(r))}" aria-haspopup="dialog">
+                <span class="trow-title">${title}</span>
+                ${shown ? `<span class="trow-val">${cell(shown, r)}</span>` : ''}
+                <span class="trow-chev" aria-hidden="true">${CHEVRON}</span>
+            </button></li>`;
         }).join('')}</ul>`;
     };
-    const asCards = () => phone !== 'table' && window.matchMedia(PHONE).matches && phoneCards();
+    const sheetHtml = (r) => {
+        const rest = columns.filter(c => c !== titleCol && c.label && c.phone !== false);
+        return `<div class="tsheet-title">${cell(titleCol, r)}</div>
+            ${detail?.sheet ? `<div class="tsheet-summary">${detail.sheet(r)}</div>` : ''}
+            ${rest.length ? `<div class="tsheet-sec"><h3>${detail?.sheet ? 'Other stats' : 'Details'}</h3><dl class="tsheet-list">${rest.map(c =>
+                `<div><dt>${esc(c.label)}</dt><dd>${cell(c, r)}</dd></div>`).join('')}</dl></div>` : ''}`;
+    };
+    const asList = () => phone !== 'table' && window.matchMedia(PHONE).matches && phoneList();
 
     const render = () => {
-        if (asCards()) {
-            // Cards are taller than rows: fewer per page.
-            const per = Math.min(limit, 20);
+        if (asList()) {
             const all = sorted();
-            state.page = Math.min(state.page, Math.max(1, Math.ceil(all.length / per)));
-            const list = all.slice((state.page - 1) * per, state.page * per);
-            container.innerHTML = `${cardsHtml(list)}${pagerHtml(state.page, per, all.length, noun, true)}`;
+            state.page = Math.min(state.page, Math.max(1, Math.ceil(all.length / limit)));
+            const list = all.slice((state.page - 1) * limit, state.page * limit);
+            container.innerHTML = `${listHtml(list)}${pagerHtml(state.page, limit, all.length, noun, true)}${modeSwitch(true)}`;
             return;
         }
         const all = sorted();
@@ -353,7 +423,7 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         if (paged && !state.widths) state.widths = measure(all);
         // Redrawing replaces the scroll box: keep the reader where they had scrolled sideways.
         const scrollX = container.querySelector('.table-wrap')?.scrollLeft || 0;
-        const switchBack = phone !== 'table' && window.matchMedia(PHONE).matches ? `<div class="tcards-bar">${modeBar(false)}</div>` : '';
+        const switchBack = phone !== 'table' && window.matchMedia(PHONE).matches ? `<div class="tlist-switch-top">${modeSwitch(false)}</div>` : '';
         container.innerHTML = `${switchBack}<div class="table-wrap">${tableHtml(list, paged ? state.widths : null)}</div>${pagerHtml(state.page, limit, all.length, noun, isNarrow(container))}`;
         const wrap = container.querySelector('.table-wrap');
         if (scrollX && wrap) wrap.scrollLeft = scrollX;
@@ -388,11 +458,17 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
     }, { signal });
 
     container.addEventListener('click', (e) => {
-        const mode = e.target.closest('[data-tmode] button[data-value]');
+        const mode = e.target.closest('[data-tmode]');
         if (mode) {
-            prefs.set('phoneTables', mode.dataset.value);
+            prefs.set('phoneTables', mode.dataset.tmode);
             window.dispatchEvent(new Event('tablemode'));
-            container.querySelector(`[data-tmode] [data-value="${mode.dataset.value}"]`)?.focus();
+            container.querySelector('[data-tmode]')?.focus();
+            return;
+        }
+        const openBtn = e.target.closest('[data-open]');
+        if (openBtn) {
+            const r = sorted().find(x => rowId(x) === openBtn.dataset.open);
+            if (r) openSheet(sheetHtml(r), openBtn, detail ? detail.label(r) : String(titleCol.value(r) ?? ''));
             return;
         }
         if (e.target.closest('[data-tdir]')) {
@@ -406,7 +482,7 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         }
         // A click anywhere on an expandable row opens it, except on its links and controls.
         const rowEl = e.target.closest('[data-row]');
-        const onControl = e.target.closest('a, button, input, select, label, summary, .row-detail, .tcard-detail');
+        const onControl = e.target.closest('a, button, input, select, label, summary, .row-detail');
         const ex = e.target.closest('[data-expand]') || (rowEl && !onControl && !getSelection()?.toString() ? rowEl.querySelector('[data-expand]') : null);
         if (ex) {
             const id = ex.dataset.expand;
