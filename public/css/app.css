@@ -989,3 +989,22 @@ details.disclosure > div { padding-bottom: 14px; }
 .bn-mode .check { height: auto; }
 .bn-mode .select { width: auto; height: 32px; }
 .bn-pick { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---------- Tables on phones ---------- */
+/* Swiping a table sideways never bounces the page or triggers the browser's back gesture. */
+.table-wrap { overscroll-behavior-x: contain; }
+@media (max-width: 600px) {
+    /* Edge to edge inside cards (the scorecard's table sits in a .stack), so more columns fit. */
+    .card > .stack > div[id] > .table-wrap { border: 0; border-radius: 0; margin: 0 -16px; }
+    .card > .stack > div[id] > .table-wrap + .pager { margin: 0 -16px; padding: 12px 16px 0; border-top: 1px solid var(--line); }
+    /* A slimmer pinned player column. */
+    .table th.sticky-col, .table td.sticky-col { padding-left: 12px; padding-right: 8px; }
+    .table th:first-child, .table td:first-child { padding-left: 12px; }
+    .table th:last-child, .table td:last-child { padding-right: 12px; }
+    .cell-player { gap: 6px; }
+    .cell-player img { width: 22px; height: 22px; }
+    .cell-player .rank { width: 16px; }
+    .cell-player > a, .cell-player > span:not(.rank) { max-width: 92px; }
+    /* Scorecard rounds: details wrap onto two lines instead of widening the column. */
+    .cwl-cell .meta { white-space: normal; max-width: 118px; }
+}

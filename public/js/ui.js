@@ -287,12 +287,23 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         state.page = Math.min(state.page, Math.max(1, Math.ceil(all.length / limit)));
         const list = all.slice((state.page - 1) * limit, state.page * limit);
         if (paged && !state.widths) state.widths = measure(all);
+        // Redrawing replaces the scroll box: keep the reader where they had scrolled sideways.
+        const scrollX = container.querySelector('.table-wrap')?.scrollLeft || 0;
         container.innerHTML = `<div class="table-wrap">${tableHtml(list, paged ? state.widths : null)}</div>${pagerHtml(state.page, limit, all.length, noun, isNarrow(container))}`;
-        if (paged) holdHeight(container.querySelector('.table-wrap'), state);
+        const wrap = container.querySelector('.table-wrap');
+        if (scrollX && wrap) wrap.scrollLeft = scrollX;
+        if (paged) holdHeight(wrap, state);
     };
-    // Widths depend on the viewport (name columns are narrower on phones).
-    let resizeTimer;
-    const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (!container.isConnected) return window.removeEventListener('resize', onResize); state.widths = null; state.minHeight = 0; render(); }, 200); };
+    // Widths depend on the viewport width (name columns are narrower on phones). Phones also
+    // fire resize when the address bar slides in or out while scrolling: that only changes the
+    // height, so it is ignored (redrawing then would throw away the sideways scroll).
+    let resizeTimer, lastWidth = window.innerWidth;
+    const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
+        if (!container.isConnected) return window.removeEventListener('resize', onResize);
+        if (window.innerWidth === lastWidth) return;
+        lastWidth = window.innerWidth;
+        state.widths = null; state.minHeight = 0; render();
+    }, 200); };
     window.addEventListener('resize', onResize);
     onPage(container, () => state, render);
 
