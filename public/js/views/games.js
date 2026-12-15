@@ -71,7 +71,7 @@ export function render(root, { season: wanted }) {
         then is their baseline, and they are read every 30 minutes until nobody's value has changed for 36 hours.`;
 
     if (!data.seasons.length) {
-        root.innerHTML = `<div class="page-head"><h1 class="page-title">Clan Games</h1></div>
+        root.innerHTML = `<div class="page-head"><div class="row"><h1 class="page-title">Clan Games</h1>${live ? '<span class="badge live">Live</span>' : ''}</div></div>
             <div class="card empty"><strong>No Clan Games tracked yet</strong>They show up here as soon as a member earns their first points.</div>
             <p class="note" style="margin-top:12px">${howto}</p>`;
         return;
@@ -85,12 +85,10 @@ export function render(root, { season: wanted }) {
     const maxed = rows.filter(r => r.points >= MAX_POINTS).length;
     const bonus = rows.filter(r => r.points >= BONUS_POINTS).length;
     const late = rows.filter(r => r.late).length;
-    const sub = live ? `<span class="badge live">Live</span> first points ${esc(fmtTime(season.start))} · latest ${esc(timeAgo(season.lastChange))}`
-        : `${esc(fmtTime(season.start))} – ${esc(fmtTime(season.end))}`;
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Clan Games</h1><p class="page-sub">${esc(fmtSeason(season.season))} · ${sub}</p></div>
+            <div class="row"><h1 class="page-title">Clan Games</h1>${live ? '<span class="badge live">Live</span>' : ''}</div>
             <div class="controls">
                 ${select('season', 'Clan Games', data.seasons.map(s => ({ value: s.season, label: fmtSeason(s.season) })), season.season, { hideLabel: true })}
                 ${exportButtons()}

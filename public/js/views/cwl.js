@@ -37,8 +37,7 @@ export function render(root, { season: seasonParam, tab = 'standings' }) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Clan War League</h1>
-            <p class="page-sub">${fmtSeason(season.season)} · ${esc(stateLabel)}${rank ? ` · ${ordinal(rank)} of ${table.length}` : ''}</p></div>
+            <div><h1 class="page-title">Clan War League</h1></div>
             <div class="controls">
                 ${select('season', 'Season', seasons.map(s => ({ value: s.season, label: fmtSeason(s.season) })), season.season, { hideLabel: true })}
                 ${exportButtons()}

@@ -23,7 +23,7 @@ export function render(root) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Overview</h1><p class="page-sub">${esc(c.name)} · ${esc(c.warLeague?.name || 'Unranked')}</p></div>
+            <h1 class="page-title">Overview</h1>
         </div>
         <div class="stack">
             <div class="kpis">

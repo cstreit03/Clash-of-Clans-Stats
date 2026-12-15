@@ -79,8 +79,7 @@ export function render(root, { id }) {
             ? `<a class="back-link" href="#/cwl/${encodeURIComponent(war.season)}">${icons.back}CWL</a>`
             : `<a class="back-link" href="#/wars">${icons.back}Wars</a>`}
         <div class="page-head">
-            <div><h1 class="page-title">vs ${esc(war.opponent.name)}</h1>
-            <p class="page-sub">Battle day ${fmtWhen(parseCoc(war.startTime))} – ${fmtWhen(parseCoc(war.endTime))} · ${war.kind === 'cwl' ? `CWL round ${war.round}` : 'Regular war'} · ${war.teamSize} v ${war.teamSize}</p></div>
+            <div><h1 class="page-title">vs ${esc(war.opponent.name)}</h1></div>
             ${exportButtons()}
         </div>
         <div class="stack">

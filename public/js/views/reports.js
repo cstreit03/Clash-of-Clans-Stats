@@ -794,14 +794,14 @@ export function render(root, { id, arg }) {
     const report = REPORTS.find(r => r.id === id);
 
     if (!report) {
-        root.innerHTML = `<div class="page-head"><div><h1 class="page-title">Reports</h1><p class="page-sub">Pick a report to view it and export to Excel or PDF.</p></div></div>
+        root.innerHTML = `<div class="page-head"><h1 class="page-title">Reports</h1></div>
             <div class="report-grid">${REPORTS.map(r => `<a class="card" href="#/reports/${r.id}"><div class="report-tile">
                 <span class="report-icon">${r.icon}</span><div><h2 style="font-size:16px;font-weight:700">${r.title}</h2><p>${r.desc}</p></div></div></a>`).join('')}</div>`;
         return;
     }
 
     root.innerHTML = `<a class="back-link" href="#/reports">${icons.back}Reports</a>
-        <div class="page-head"><div><h1 class="page-title">${report.title}</h1><p class="page-sub">${report.desc}</p></div>${exportButtons()}</div>
+        <div class="page-head"><h1 class="page-title">${report.title}</h1>${exportButtons()}</div>
         <div class="stack" id="reportBody"></div>`;
     const s = (reportState[report.id] ??= {});
     s.rerender = () => render(root, { id });

@@ -17,15 +17,27 @@ import * as reports from './views/reports.js';
 import * as account from './views/account.js';
 import * as blacklist from './views/blacklist.js';
 
+import * as rules from './views/rules.js';
+import * as more from './views/more.js';
+
+/** Sidebar groups (desktop). Phones get the first four plus "More". */
 const NAV = [
-    { path: '', label: 'Overview', icon: icons.overview },
-    { path: 'members', label: 'Members', icon: icons.members },
-    { path: 'wars', label: 'Wars', icon: icons.wars },
-    { path: 'cwl', label: 'CWL', icon: icons.cwl },
-    { path: 'raids', label: 'Raids', icon: icons.raids },
-    { path: 'games', label: 'Games', icon: icons.games },
-    { path: 'reports', label: 'Reports', icon: icons.reports }
+    { group: 'Clan', items: [
+        { path: '', label: 'Overview', short: 'Overview', icon: icons.overview },
+        { path: 'members', label: 'Members', short: 'Members', icon: icons.members },
+        { path: 'wars', label: 'Wars', short: 'Wars', icon: icons.wars },
+        { path: 'cwl', label: 'Clan War League', short: 'CWL', icon: icons.cwl },
+        { path: 'raids', label: 'Raid Weekends', short: 'Raids', icon: icons.raids },
+        { path: 'games', label: 'Clan Games', short: 'Games', icon: icons.games }
+    ] },
+    { group: 'Tools', items: [
+        { path: 'reports', label: 'Reports', short: 'Reports', icon: icons.reports },
+        { path: 'rules', label: 'Clan rules', short: 'Rules', icon: icons.rules },
+        { path: 'blacklist', label: 'Blacklist', short: 'Blacklist', icon: icons.ban }
+    ] }
 ];
+export const NAV_ITEMS = NAV.flatMap(g => g.items);
+const PHONE_NAV = ['', 'members', 'wars', 'cwl'];
 
 function route() {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(safeDecode);
@@ -39,17 +51,33 @@ function route() {
         case 'games': return { view: games, section, params: { season: a } };
         case 'reports': return { view: reports, section, params: { id: a, arg: b } };
         case 'account': return { view: account, section, params: { mode: a, arg: b } };
-        // Leaders' tool, filed under Members in the navigation.
-        case 'blacklist': return { view: blacklist, section: 'members' };
+        case 'blacklist': return { view: blacklist, section: 'blacklist' };
+        case 'rules': return { view: rules, section: 'rules' };
+        case 'more': return { view: more, section: 'more' };
         default: return { view: overview, section: '' };
     }
 }
 
 function renderNav(section) {
-    // Desktop: the side rail; phones: the bottom bar. Same links, icon over label.
-    const links = NAV.map(n => `<a href="#/${n.path}" ${n.path === section ? 'aria-current="page"' : ''}>${n.icon}<span>${n.label}</span></a>`).join('');
-    document.querySelector('.siderail').innerHTML = links;
-    document.querySelector('.bottomnav').innerHTML = links;
+    const cur = (p) => p === section ? ' aria-current="page"' : '';
+    const c = store.clan;
+    // Desktop: a labelled sidebar with the clan at the top.
+    document.querySelector('.siderail').innerHTML = `
+        <a class="side-brand" href="#/" aria-label="Clan overview">
+            <img src="${c ? esc(assetUrl(c.badgeUrls?.small)) : 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='}" alt="">
+            <span><b>${esc(c?.name || 'Clan Stats')}</b>${c ? `<span>Level ${c.clanLevel} · ${(c.memberList || []).length} members</span>` : ''}</span>
+        </a>
+        ${NAV.map(g => `<div class="side-group"><p class="side-label">${g.group}</p>
+            ${g.items.map(n => `<a href="#/${n.path}"${cur(n.path)}>${n.icon}<span>${n.label}</span></a>`).join('')}</div>`).join('')}`;
+    // Phones: four sections and "More", which lists the rest.
+    const inMore = !PHONE_NAV.includes(section);
+    document.querySelector('.bottomnav').innerHTML = PHONE_NAV.map(p => NAV_ITEMS.find(n => n.path === p))
+        .map(n => `<a href="#/${n.path}"${cur(n.path)}>${n.icon}<span>${n.short}</span></a>`).join('')
+        + `<a href="#/more"${inMore ? ' aria-current="page"' : ''}>${icons.more}<span>More</span></a>`;
+    const here = NAV_ITEMS.find(n => n.path === section);
+    document.getElementById('crumb').innerHTML = here
+        ? `<span>${esc(c?.name || 'Clan')}</span><span aria-hidden="true">/</span><b>${esc(here.label)}</b>`
+        : `<span>${esc(c?.name || 'Clan')}</span>`;
 }
 
 let cleanup = null;
@@ -81,6 +109,7 @@ function renderHeader() {
         badge.src = assetUrl(c.badgeUrls?.small);
         badge.alt = '';
     }
+    renderNav(route().section);
     updateFreshness();
 }
 

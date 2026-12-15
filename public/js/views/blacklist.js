@@ -50,8 +50,7 @@ export function alertHtml(a, { compact = false } = {}) {
 }
 
 export function render(root) {
-    root.innerHTML = `<div class="page-head"><div><h1 class="page-title" tabindex="-1">Blacklist</h1>
-        <p class="page-sub">Players removed for breaking clan rules. If one joins again, Leaders and Co-Leaders get an alert on the bell.</p></div></div>
+    root.innerHTML = `<div class="page-head"><div><h1 class="page-title" tabindex="-1">Blacklist</h1></div></div>
         <div class="stack" id="blBody"></div>`;
     const body = root.querySelector('#blBody');
     if (!store.session) { body.innerHTML = '<p class="note"><a href="#/account">Sign in</a> as a Leader or Co-Leader to see the blacklist.</p>'; return; }

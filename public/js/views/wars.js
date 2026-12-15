@@ -30,8 +30,7 @@ export function render(root) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Wars</h1>
-            <p class="page-sub">${rec.total ? `${rec.win} wins, ${rec.loss} losses, ${rec.draw} draws in ${rec.total} recorded wars` : 'No finished wars yet'}</p></div>
+            <div><h1 class="page-title">Wars</h1></div>
         </div>
         <div class="stack">
             ${active.map(e => warHero(e.war, { title: 'Current war' })).join('')}

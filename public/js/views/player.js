@@ -48,8 +48,8 @@ export function render(root, { tag }) {
                 <div class="row" style="gap:14px">
                     <img src="${thImg(th)}" alt="Town Hall ${th}" style="width:56px;height:56px">
                     <div><h1 class="page-title">${esc(name)}</h1>
-                    <p class="page-sub">${esc(tag)} · TH${th ?? '?'} · ${roleNames[role] || 'Former member'}${current ? ` · XP ${current.expLevel}` : ''}</p>
-                    <p class="page-sub ${current ? '' : 'down'}">${tenure}</p></div>
+                    <p class="page-meta">${esc(tag)} · TH${th ?? '?'} · ${roleNames[role] || 'Former member'}${current ? ` · XP ${current.expLevel}` : ''}</p>
+                    <p class="page-meta ${current ? '' : 'down'}">${tenure}</p></div>
                 </div>
                 ${exportButtons()}
             </div>

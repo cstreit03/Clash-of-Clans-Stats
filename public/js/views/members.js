@@ -50,7 +50,7 @@ export function render(root) {
 
     root.innerHTML = `
         <div class="page-head">
-            <div><h1 class="page-title">Members</h1><p class="page-sub" id="memberCount"></p></div>
+            <h1 class="page-title">Members</h1>
             ${canManageBlacklist() ? `<a class="btn" href="#/blacklist">${icons.ban}Blacklist</a>` : ''}
         </div>
         <div class="stack">
@@ -60,7 +60,7 @@ export function render(root) {
                 ${select('sort', 'Sort by', SORTS, state.sort)}
                 ${select('date', 'Roster on', store.memberDates.map((d, i) => ({ value: d, label: i === 0 ? `${fmtDate(d)} (latest)` : fmtDate(d) })), state.date)}
             </div>
-            ${seg('role', 'Filter by role', [{ value: 'all', label: 'All' }, { value: 'leader', label: 'Leader' }, { value: 'coLeader', label: 'Co-leaders' }, { value: 'admin', label: 'Elders' }, { value: 'member', label: 'Members' }], state.role)}
+            <div class="row-wrap">${seg('role', 'Filter by role', [{ value: 'all', label: 'All' }, { value: 'leader', label: 'Leader' }, { value: 'coLeader', label: 'Co-leaders' }, { value: 'admin', label: 'Elders' }, { value: 'member', label: 'Members' }], state.role)}<span class="spacer"></span><span class="note" id="memberCount" aria-live="polite"></span></div>
             <div id="memberGrid"></div>
         </div>`;
 
