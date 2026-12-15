@@ -1008,3 +1008,18 @@ details.disclosure > div { padding-bottom: 14px; }
     /* Scorecard rounds: details wrap onto two lines instead of widening the column. */
     .cwl-cell .meta { white-space: normal; max-width: 118px; }
 }
+
+/* ---------- Activity ---------- */
+.act-strip { display: inline-flex; gap: 2px; vertical-align: middle; }
+.act-strip i { width: 5px; height: 14px; border-radius: 1px; background: var(--surface-3); }
+.act-strip i.on { background: var(--good); }
+.act-strip i.na { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.act-count { margin-left: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.act-flags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.warn-text { color: var(--warn); }
+.table tr.act-inactive td.sticky-col a { color: var(--bad); }
+@media (max-width: 600px) { .act-strip i { width: 3px; } }
+.act-role { font-size: 12px; color: var(--muted); margin: 0; }
+.act-sub { font-size: 12px; margin: 2px 0 0; }
+.table td.wrap .act-flags { max-width: 200px; }
+@media (min-width: 1200px) { .act-strip i { width: 4px; } }

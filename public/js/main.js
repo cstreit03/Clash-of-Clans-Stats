@@ -19,12 +19,14 @@ import * as blacklist from './views/blacklist.js';
 
 import * as rules from './views/rules.js';
 import * as more from './views/more.js';
+import * as activity from './views/activity.js';
 
 /** Sidebar groups (desktop). Phones get the first four plus "More". */
 const NAV = [
     { group: 'Clan', items: [
         { path: '', label: 'Overview', short: 'Overview', icon: icons.overview },
         { path: 'members', label: 'Members', short: 'Members', icon: icons.members },
+        { path: 'activity', label: 'Activity', short: 'Activity', icon: icons.activity },
         { path: 'wars', label: 'Wars', short: 'Wars', icon: icons.wars },
         { path: 'cwl', label: 'Clan War League', short: 'CWL', icon: icons.cwl },
         { path: 'raids', label: 'Raid Weekends', short: 'Raids', icon: icons.raids },
@@ -53,6 +55,7 @@ function route() {
         case 'account': return { view: account, section, params: { mode: a, arg: b } };
         case 'blacklist': return { view: blacklist, section: 'blacklist' };
         case 'rules': return { view: rules, section: 'rules' };
+        case 'activity': return { view: activity, section: 'activity' };
         case 'more': return { view: more, section: 'more' };
         default: return { view: overview, section: '' };
     }

@@ -21,7 +21,7 @@ import { readJson, HttpError, assertSettled } from './plans.js';
 import { parseCocDate } from './coc.js';
 
 /** What a rule can check (the dashboard's public/js/rules.js evaluates them). */
-export const METRICS = ['games_at_least', 'games_below', 'war_missed', 'cwl_missed'];
+export const METRICS = ['games_at_least', 'games_below', 'war_missed', 'cwl_missed', 'inactive_days', 'raid_missed'];
 export const ACTIONS = ['promote', 'demote', 'kick', 'warn'];
 export const RULE_ROLES = ['member', 'admin', 'coLeader'];
 export const REMINDER_HOURS = [12, 8, 4, 2, 1, 0.5];

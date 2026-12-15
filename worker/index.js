@@ -95,6 +95,7 @@ function publicRoute(path, url, db) {
         case 'cwl': return { key: '', load: () => api.getCwl(db) };
         case 'history': return { key: '', load: () => api.getHistory(db) };
         case 'clan-games': return { key: '', load: () => getClanGames(db) };
+        case 'activity': return { key: '', load: () => api.getActivity(db) };
         case 'donations': return { key: `from=${api.donationsSince(q('from'))}`, load: () => api.getDonations(db, q('from')) };
     }
     if (path.startsWith('players/')) {

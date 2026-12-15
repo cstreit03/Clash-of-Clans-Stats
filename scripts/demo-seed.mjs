@@ -129,15 +129,25 @@ for (let d = 0; d <= DAYS; d++) {
     const list = players.filter(p => isMember(p, d));
     for (const p of list) {
         if (seasonReset || !donated.has(p.tag)) { donated.set(p.tag, 0); received.set(p.tag, 0); }
-        donated.set(p.tag, donated.get(p.tag) + Math.max(0, Math.round(p.giving * (0.4 + rand() * 1.2))));
-        received.set(p.tag, received.get(p.tag) + Math.max(0, Math.round(p.asking * (0.4 + rand() * 1.2))));
+        // Players are on most days, some less often, and a few have been away for a while (the Activity page).
+        p.activeRate ??= 0.5 + rand() * 0.5;
+        p.awayFrom ??= rand() < 0.12 ? DAYS - int(4, 20) : Infinity;
+        p.xp ??= p.exp - Math.round(DAYS / 12);
+        p.bb ??= 1800 + p.th * 120;
+        const on = d < p.awayFrom && rand() < p.activeRate;
+        if (on) {
+            donated.set(p.tag, donated.get(p.tag) + Math.max(0, Math.round(p.giving * (0.6 + rand() * 1.6))));
+            received.set(p.tag, received.get(p.tag) + Math.max(0, Math.round(p.asking * (0.6 + rand() * 1.6))));
+            if (rand() < 0.35) p.xp++;
+            if (rand() < 0.4) p.bb += int(-30, 40);
+        }
         p.base ??= p.trophies;
         p.trophies = clamp(Math.round(p.trophies + int(-45, 45) + (p.base - p.trophies) * 0.08), 1200, 5900);
     }
     const sorted = [...list].sort((a, b) => b.trophies - a.trophies);
     const members = sorted.map((p, i) => ({
-        tag: p.tag, name: p.name, role: p.role, townHallLevel: thOn(p, d), expLevel: p.exp - Math.round((DAYS - d) / 12),
-        league: league(p.trophies), leagueTier: league(p.trophies), trophies: p.trophies, builderBaseTrophies: 1800 + p.th * 120,
+        tag: p.tag, name: p.name, role: p.role, townHallLevel: thOn(p, d), expLevel: p.xp,
+        league: league(p.trophies), leagueTier: league(p.trophies), trophies: p.trophies, builderBaseTrophies: p.bb,
         clanRank: i + 1, previousClanRank: i + 1, donations: donated.get(p.tag), donationsReceived: received.get(p.tag)
     }));
     for (const m of members) {
@@ -174,7 +184,8 @@ const newRival = () => ({ tag: newTag(), name: `Sample Rival ${GREEK[rivalN++ % 
 /** A side's lineup: [{ tag, name, townhallLevel, mapPosition, skill }] */
 function ourLineup(size, d) {
     const pool = players.filter(p => isMember(p, d)).sort((a, b) => thOn(b, d) - thOn(a, d) || b.skill - a.skill);
-    return pool.slice(0, size).map((p, i) => ({ tag: p.tag, name: p.name, townhallLevel: thOn(p, d), mapPosition: i + 1, skill: p.skill, diligence: p.diligence }));
+    // Players who have gone quiet (the Activity page) still sit in the line-up but don't attack.
+    return pool.slice(0, size).map((p, i) => ({ tag: p.tag, name: p.name, townhallLevel: thOn(p, d), mapPosition: i + 1, skill: p.skill, diligence: d >= (p.awayFrom ?? Infinity) ? 0 : p.diligence }));
 }
 /** A CWL round's line-up: `size` of the clan's top `size + 5` players, a few of them rested each round. */
 function cwlLineup(size, d) {
@@ -375,7 +386,7 @@ for (const w of warlog) {
         const start = fri, finish = fri + 3 * DAY;
         const ongoing = finish > NOW;
         const d = clamp(dayIndex(start), 0, DAYS);
-        const raiders = players.filter(p => isMember(p, d) && rand() < 0.85);
+        const raiders = players.filter(p => isMember(p, d) && d < (p.awayFrom ?? Infinity) && rand() < 0.75 + 0.25 * (p.activeRate ?? 1));
         const members = raiders.map(p => {
             const bonus = rand() < 0.6 ? 1 : 0, attacks = ongoing ? int(0, 6) : (rand() < 0.8 ? 5 + bonus : int(2, 5));
             return { tag: p.tag, name: p.name, attacks, attackLimit: 5, bonusAttackLimit: bonus, capitalResourcesLooted: attacks * int(2600, 3900) };

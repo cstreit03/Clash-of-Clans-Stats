@@ -203,6 +203,52 @@ export async function getDonations(db, from, today = isoDay()) {
     return { from: since, players };
 }
 
+/* ---------------- Activity ---------------- */
+
+export const ACTIVITY_DAYS = 90;
+/** Signals that a member played that day (the Clash API has no "last online"). */
+export const SIGNAL = { donated: 1, received: 2, xp: 4, builder: 8 };
+
+/**
+ * GET /api/activity: for each member seen in the last ACTIVITY_DAYS days, the
+ * days they were on, from the daily roster snapshots. A day counts as active
+ * when, compared with their previous snapshot, they donated, received troops
+ * (they asked for them), gained XP or their Builder Base trophies moved
+ * (Builder Base trophies only change in their own battles). Home trophies are
+ * left out: defences move them while the player is offline.
+ * { from, through, players: { tag: { first, last, days: [[date, signals, donated, received], ...] } } }
+ * where `days` lists active days only, oldest first, and first / last are the
+ * first and last snapshot days of the window the player appears in.
+ */
+export async function getActivity(db, today = isoDay()) {
+    const from = isoDay(new Date(Date.parse(`${today}T00:00:00Z`) - ACTIVITY_DAYS * 86400_000));
+    // One extra day before the window gives every player a baseline.
+    const base = isoDay(new Date(Date.parse(`${from}T00:00:00Z`) - 86400_000));
+    const { results } = await db.prepare(`SELECT date, tag, exp_level, donations, donations_received,
+            json_extract(data, '$.builderBaseTrophies') AS bb
+        FROM member_daily WHERE date >= ? ORDER BY tag, date`).bind(base).all();
+    const players = {};
+    let prev = null, through = null;
+    // Counters reset each season: a drop means a reset, so the new value is all gain.
+    const gain = (cur, old) => cur == null || old == null ? 0 : cur >= old ? cur - old : cur;
+    for (const r of results) {
+        if (!through || r.date > through) through = r.date;
+        if (!prev || prev.tag !== r.tag) prev = null;
+        if (r.date >= from) {
+            const p = (players[r.tag] ??= { first: r.date, last: r.date, days: [] });
+            p.last = r.date;
+            if (prev) {
+                const donated = gain(r.donations, prev.donations), received = gain(r.donations_received, prev.donations_received);
+                const signals = (donated > 0 ? SIGNAL.donated : 0) | (received > 0 ? SIGNAL.received : 0)
+                    | (r.exp_level > prev.exp_level ? SIGNAL.xp : 0) | (r.bb != null && prev.bb != null && r.bb !== prev.bb ? SIGNAL.builder : 0);
+                if (signals) p.days.push([r.date, signals, donated, received]);
+            }
+        }
+        prev = r;
+    }
+    return { from, through, players };
+}
+
 /* ---------------- Status ---------------- */
 
 const SAFE_ERRORS = [/^COC_API_TOKEN secret is not set/, /^CLAN_TAG is not set in wrangler\.toml/, /^clan not found$/];
