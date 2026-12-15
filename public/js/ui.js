@@ -195,7 +195,7 @@ function pagerHtml(page, pageSize, total, noun, narrow) {
     </nav>`;
 }
 
-function onPage(container, getState, redraw) {
+function onPage(container, getState, redraw, signal) {
     container.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-page]');
         if (!btn || btn.disabled || !container.contains(btn)) return;
@@ -204,7 +204,7 @@ function onPage(container, getState, redraw) {
         // Bring the top of the list back into view and keep keyboard focus in the pager.
         if (container.getBoundingClientRect().top < 0) container.scrollIntoView({ block: 'start' });
         container.querySelector('.pager [aria-current="page"]')?.focus({ preventScroll: true });
-    });
+    }, { signal });
 }
 
 /** Keeps a paged block at the tallest height it has shown, so the last page doesn't shrink the page. */
@@ -238,8 +238,18 @@ export function mountPagedList(container, { className = '', pageSize = 10, noun 
  * columns: [{ key, label, num?, value(row), render?(row), sticky?, title? }]
  * Returns { setRows(rows), getSorted() } and renders into `container`.
  */
-export function mountTable(container, { columns, rows, sort, caption, rowClass, limit = 10, noun = 'rows' }) {
-    let state = { rows, sort: sort || null, page: 1, widths: null, minHeight: 0 };
+/**
+ * `detail` (optional) makes rows expandable: { id: row -> string, label: row -> string, render: row -> html }.
+ * A toggle button goes in the first column; an open row gets a full-width row under it
+ * that stays in view while the table scrolls sideways.
+ */
+export function mountTable(container, { columns, rows, sort, caption, rowClass, limit = 10, noun = 'rows', detail = null, onSort = null }) {
+    let state = { rows, sort: sort || null, page: 1, widths: null, minHeight: 0, open: new Set(detail?.open || []) };
+    // Mounting again into the same box replaces the earlier table's listeners (else a click would toggle twice).
+    container._mountTable?.abort();
+    const ac = new AbortController();
+    container._mountTable = ac;
+    const { signal } = ac;
 
     const sorted = () => {
         if (!state.sort) return state.rows;
@@ -254,7 +264,7 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         });
     };
 
-    const tableHtml = (list, widths) => `<table class="table" ${widths ? `style="table-layout:fixed;width:max(100%, ${widths.reduce((a, b) => a + b, 0)}px)"` : ''}>
+    const tableHtml = (list, widths, withDetail = true) => `<table class="table" ${widths ? `style="table-layout:fixed;width:max(100%, ${widths.reduce((a, b) => a + b, 0)}px)"` : ''}>
             ${widths ? `<colgroup>${widths.map(w => `<col style="width:${w}px">`).join('')}</colgroup>` : ''}
             ${caption ? `<caption class="sr-only">${esc(caption)}</caption>` : ''}
             <thead><tr>${columns.map(c => {
@@ -263,9 +273,14 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
                 return `<th scope="col" class="${cls}" aria-sort="${ariaSort}" ${c.title ? `title="${esc(c.title)}"` : ''}>${c.sortable === false ? esc(c.label)
                     : `<button type="button" class="sort-btn" data-sort="${c.key}">${esc(c.label)}${SORT_ICON}</button>`}</th>`;
             }).join('')}</tr></thead>
-            <tbody>${list.length === 0 ? `<tr><td colspan="${columns.length}" class="muted center">No data</td></tr>` : list.map(r =>
-                `<tr class="${rowClass ? rowClass(r) : ''}">${columns.map(c =>
-                    `<td class="${[c.num ? 'num' : '', c.sticky ? 'sticky-col' : '', c.className || ''].join(' ')}">${c.render ? c.render(r) : esc(c.value(r) ?? '—')}</td>`).join('')}</tr>`).join('')}</tbody>
+            <tbody>${list.length === 0 ? `<tr><td colspan="${columns.length}" class="muted center">No data</td></tr>` : list.map(r => {
+                const id = detail ? String(detail.id(r)) : null;
+                const open = withDetail && id != null && state.open.has(id);
+                const toggle = detail ? `<button type="button" class="row-toggle" data-expand="${esc(id)}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} details for ${esc(detail.label(r))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>` : '';
+                return `<tr class="${[rowClass ? rowClass(r) : '', open ? 'is-open' : ''].join(' ')}">${columns.map((c, i) =>
+                    `<td class="${[c.num ? 'num' : '', c.sticky ? 'sticky-col' : '', c.className || ''].join(' ')}">${i === 0 && toggle ? `<div class="row-toggle-cell">${toggle}<div class="min-w-0">${c.render ? c.render(r) : esc(c.value(r) ?? '—')}</div></div>` : c.render ? c.render(r) : esc(c.value(r) ?? '—')}</td>`).join('')}</tr>${open
+                    ? `<tr class="row-detail"><td colspan="${columns.length}"><div class="row-detail-inner">${detail.render(r)}</div></td></tr>` : ''}`;
+            }).join('')}</tbody>
         </table>`;
 
     // Column widths come from every row (not just this page) so columns don't
@@ -274,7 +289,7 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         const probe = document.createElement('div');
         probe.className = 'table-wrap';
         probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;left:0;top:0;width:auto;overflow:visible';
-        probe.innerHTML = tableHtml(all, null);
+        probe.innerHTML = tableHtml(all, null, false);
         container.appendChild(probe);
         const widths = [...probe.querySelectorAll('thead th')].map(th => Math.ceil(th.getBoundingClientRect().width));
         probe.remove();
@@ -292,6 +307,8 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         container.innerHTML = `<div class="table-wrap">${tableHtml(list, paged ? state.widths : null)}</div>${pagerHtml(state.page, limit, all.length, noun, isNarrow(container))}`;
         const wrap = container.querySelector('.table-wrap');
         if (scrollX && wrap) wrap.scrollLeft = scrollX;
+        // Open details are as wide as the visible box, not the whole table.
+        if (detail && wrap) wrap.style.setProperty('--detail-w', `${wrap.clientWidth}px`);
         if (paged) holdHeight(wrap, state);
     };
     // Widths depend on the viewport width (name columns are narrower on phones). Phones also
@@ -299,15 +316,24 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
     // height, so it is ignored (redrawing then would throw away the sideways scroll).
     let resizeTimer, lastWidth = window.innerWidth;
     const onResize = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => {
-        if (!container.isConnected) return window.removeEventListener('resize', onResize);
+        if (!container.isConnected) return ac.abort();
         if (window.innerWidth === lastWidth) return;
         lastWidth = window.innerWidth;
         state.widths = null; state.minHeight = 0; render();
     }, 200); };
-    window.addEventListener('resize', onResize);
-    onPage(container, () => state, render);
+    window.addEventListener('resize', onResize, { signal });
+    onPage(container, () => state, render, signal);
 
     container.addEventListener('click', (e) => {
+        const ex = e.target.closest('[data-expand]');
+        if (ex) {
+            const id = ex.dataset.expand;
+            if (state.open.has(id)) state.open.delete(id); else state.open.add(id);
+            state.minHeight = 0;
+            render();
+            container.querySelector(`[data-expand="${CSS.escape(id)}"]`)?.focus();
+            return;
+        }
         const btn = e.target.closest('[data-sort]');
         if (!btn) return;
         const key = btn.dataset.sort;
@@ -316,14 +342,16 @@ export function mountTable(container, { columns, rows, sort, caption, rowClass, 
         state.sort = state.sort?.key === key
             ? { key, dir: state.sort.dir === 'asc' ? 'desc' : 'asc' }
             : { key, dir: firstDir };
+        onSort?.(state.sort);
         state.page = 1;
         render();
         container.querySelector(`[data-sort="${key}"]`)?.focus();
-    });
+    }, { signal });
 
     render();
     return {
         setRows(rows) { state.rows = rows; state.page = 1; state.widths = null; state.minHeight = 0; render(); },
+        openIds: () => [...state.open],
         getSorted: sorted
     };
 }

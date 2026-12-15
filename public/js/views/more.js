@@ -4,7 +4,7 @@
 import { icons } from '../util.js';
 
 const LINKS = [
-    { path: 'activity', label: 'Activity', icon: icons.activity },
+    { path: 'performance', label: 'Performance', icon: icons.activity },
     { path: 'raids', label: 'Raid Weekends', icon: icons.raids },
     { path: 'games', label: 'Clan Games', icon: icons.games },
     { path: 'reports', label: 'Reports', icon: icons.reports },

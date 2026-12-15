@@ -15,7 +15,7 @@ export const METRICS = {
     games_below: { label: 'Clan Games points below', phrase: 'Clan Games points below', unit: 'points', hint: 'In the last Clan Games that finished. "Below 1" means they didn\'t take part.' },
     war_missed: { label: 'Missed war attacks, at least', phrase: 'missed war attacks of at least', unit: 'attacks', hint: 'In the last regular war that finished.' },
     cwl_missed: { label: 'Missed CWL attacks, at least', phrase: 'missed CWL attacks of at least', unit: 'attacks', hint: 'In the latest CWL season, rounds that finished.' },
-    inactive_days: { label: 'Inactive for at least', phrase: 'no activity seen for at least', unit: 'days', hint: 'Days since they last donated, attacked, raided or gained XP (see the Activity page).' },
+    inactive_days: { label: 'Inactive for at least', phrase: 'no activity seen for at least', unit: 'days', hint: 'Days since they last donated, attacked, raided or gained XP (see the Performance page).' },
     raid_missed: { label: 'Unused raid attacks, at least', phrase: 'unused raid attacks of at least', unit: 'attacks', hint: 'In the last Raid Weekend that finished. Skipping it entirely counts as 6.' }
 };
 export const ACTIONS = { promote: 'Promote', demote: 'Demote', kick: 'Kick', warn: 'Warn' };

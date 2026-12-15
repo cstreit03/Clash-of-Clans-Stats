@@ -9,7 +9,7 @@
  * worker/api.js getActivity), or attacking in a war or a Raid Weekend.
  */
 import { store, members } from './store.js';
-import { warPhase, parseCoc } from './util.js';
+import { warPhase, parseCoc, warResult } from './util.js';
 import { addDays, daysBetween } from './stats.js';
 
 export const PERIODS = [7, 30, 90];
@@ -62,15 +62,35 @@ export function activityReport(days = 30, { inactiveAfter = 7, through = activit
     // Clan Games: the season running now, or the last one that finished in the window.
     const games = (store.games?.seasons || []).find(s => !s.end || s.end.slice(0, 10) >= start) || null;
 
+    // Attacks, stars and defence for one member over a list of wars, plus each war they were in.
     const warStats = (list, tag) => {
-        let used = 0, avail = 0;
+        let used = 0, avail = 0, stars = 0, triples = 0, dest = 0, up = 0, down = 0, defended = 0, allowed = 0;
+        const wars = [];
         for (const w of list) {
             const m = (w.clan.members || []).find(x => x.tag === tag);
             if (!m) continue;
             const apm = w.attacksPerMember || (w.kind === 'cwl' ? 1 : 2);
-            used += Math.min(apm, (m.attacks || []).length); avail += apm;
+            const atks = (m.attacks || []).slice(0, apm);
+            const oppTh = new Map((w.opponent.members || []).map(o => [o.tag, o.townhallLevel]));
+            used += atks.length; avail += apm;
+            for (const a of atks) {
+                stars += a.stars; dest += a.destructionPercentage;
+                if (a.stars === 3) triples++;
+                const th = oppTh.get(a.defenderTag);
+                if (th > m.townhallLevel) up++; else if (th < m.townhallLevel) down++;
+            }
+            if (m.bestOpponentAttack) { defended++; allowed += m.bestOpponentAttack.stars; }
+            wars.push({
+                id: w.id, date: dayOf(w.endTime), kind: w.kind, round: w.round ?? null, opponent: w.opponent?.name || 'Opponent',
+                result: warResult(w), score: [w.clan?.stars || 0, w.opponent?.stars || 0],
+                used: atks.length, apm, stars: atks.map(a => a.stars), position: m.mapPosition
+            });
         }
-        return { used, avail, missed: avail - used };
+        return {
+            used, avail, missed: avail - used, stars, triples, up, down, defended, allowed,
+            avgStars: used ? stars / used : null, tripleRate: used ? triples / used : null,
+            avgDest: used ? dest / used : null, avgAllowed: defended ? allowed / defended : null, wars
+        };
     };
 
     return members().map(m => {
@@ -93,13 +113,13 @@ export function activityReport(days = 30, { inactiveAfter = 7, through = activit
 
         // Raid Weekends: those they were in the clan for (joined before the weekend started).
         const joinDay = joined[m.tag]?.beforeTracking ? '' : joined[m.tag]?.date || '';
-        let rUsed = 0, rAvail = 0, skipped = 0, weekends = 0;
+        let rUsed = 0, rAvail = 0, skipped = 0, weekends = 0, loot = 0;
         for (const r of raids) {
             const rm = (r.members || []).find(x => x.tag === m.tag);
             if (!rm && joinDay > dayOf(r.startTime)) continue;
             weekends++;
             const limit = rm ? (rm.attackLimit || 5) + (rm.bonusAttackLimit || 0) : RAID_ATTACKS;
-            rUsed += rm?.attacks || 0; rAvail += limit;
+            rUsed += rm?.attacks || 0; rAvail += limit; loot += rm?.capitalResourcesLooted || 0;
             if (!rm?.attacks) skipped++;
         }
 
@@ -109,11 +129,15 @@ export function activityReport(days = 30, { inactiveAfter = 7, through = activit
             if (gp) g = { points: gp.value - gp.startValue, season: games.season, live: !games.end, late: Date.parse(gp.startAt) > Date.parse(games.start) + 6 * 3600_000 };
         }
 
+        const war = warStats(regular, m.tag), cwlStats = warStats(cwl, m.tag);
+        // Every war they were in, newest first; the last one where they left attacks unused.
+        const wars = [...war.wars, ...cwlStats.wars].sort((a, b) => b.date.localeCompare(a.date) || (b.round ?? 0) - (a.round ?? 0));
         const row = {
             member: m, lastActive, daysSince: lastActive ? daysBetween(lastActive, through) : null,
             activeDays, trackedDays, strip, donated, received,
-            war: warStats(regular, m.tag), cwl: warStats(cwl, m.tag),
-            raids: { used: rUsed, avail: rAvail, skipped, weekends }, games: g
+            joined: joined[m.tag]?.beforeTracking ? null : joined[m.tag]?.date || null,
+            war, cwl: cwlStats, wars, lastMissed: wars.find(w => w.used < w.apm) || null,
+            raids: { used: rUsed, avail: rAvail, skipped, weekends, loot, lootPerAttack: rUsed ? loot / rUsed : null }, games: g
         };
         row.flags = flagsFor(row, inactiveAfter);
         return row;
