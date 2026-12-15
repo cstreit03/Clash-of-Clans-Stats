@@ -6,7 +6,7 @@
  */
 import { store, saveWarPlan, loadWarPlans, reloadWarPlan } from '../store.js';
 import { esc, warPhase, timeAgo, fmtDate, parseCoc } from '../util.js';
-import { effectivePlan, baseOwners, moveSelected, mirrorSelected, planFromOwners, targetsByAttacker, planSummary, planMessage, byPos, MAX_TARGETS } from '../warPlan.js';
+import { effectivePlan, baseOwners, moveSelected, mirrorSelected, dropForOptOuts, sameOwners, planFromOwners, targetsByAttacker, planSummary, planMessage, byPos, MAX_TARGETS } from '../warPlan.js';
 import { memberOdds } from '../predict.js';
 
 /** New sign-ups wait this long before editing (matches NEW_LINK_WAIT in worker/plans.js). */
@@ -156,6 +156,10 @@ export function mountPlanCard(root, war) {
                 <label class="plan-bulk-by"><span>by</span><input class="input input-num" type="number" min="1" max="${war.teamSize - 1}" step="1" data-move="by" value="${moveBy}" ${dis} aria-label="Number of bases"></label>
                 <button type="button" class="btn btn-sm" data-plan-act="move" ${dis}>Apply</button>
                 <button type="button" class="btn btn-sm" data-plan-act="mirrorSel" ${dis}>Reset to mirror</button>
+            </div>
+            <div class="plan-bulk-row">
+                <button type="button" class="btn btn-sm" data-plan-act="drop" title="Everyone drops one base for each opted-out member below them; members below the last opt-out keep their mirror">Apply opt-out drop</button>
+                <span class="note">${draft.optedOut.length ? `${draft.optedOut.length} out: everyone above an opt-out drops one base per opt-out below them.` : 'Tick “Out” for anyone sitting this war out: everyone above them drops a base automatically.'}</span>
             </div>
         </div>`;
     };
@@ -335,7 +339,7 @@ export function mountPlanCard(root, war) {
                 <summary>${editing ? 'Edit targets' : 'Targets'}</summary>
                 <div class="stack" style="gap:12px">
                     ${editing ? `
-                        <p class="note">Everyone starts on their mirror base. Ticking “Out” frees that member's base. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” shows that member's chance of three stars and a rating (Easy, Fair, Tough or Too tough), from their past war attacks and the Town Hall gap.</p>
+                        <p class="note">Everyone starts on their mirror base. Ticking “Out” drops everyone above that member one base (two opt-outs below you: two bases), so members below the last opt-out keep their mirror and the top bases are left for second attacks. Once you have changed targets by hand, “Out” only frees that member's base; press “Apply opt-out drop” to redo the drop. To move several members at once, tick them (or tick the top box for everyone, Shift-click for a range, or pick a range and press “Select”), then move them up or down by any number, or reset them to their mirror base (tick the top box first to reset everyone). Fine-tune anyone with × and “+ Add target” (up to ${MAX_TARGETS} each). Each target and each choice in “+ Add target” shows that member's chance of three stars and a rating (Easy, Fair, Tough or Too tough), from their past war attacks and the Town Hall gap.</p>
                         ${bulkBar()}` : ''}
                     ${targetsTable(editing)}
                     ${editing ? `<div class="row-wrap">
@@ -371,9 +375,19 @@ export function mountPlanCard(root, war) {
         const t = e.target;
         if (t.dataset.opt) {
             const tag = t.dataset.opt;
+            const before = draft.optedOut;
             draft.optedOut = t.checked ? [...draft.optedOut, tag] : draft.optedOut.filter(x => x !== tag);
-            // Opting out frees the member's bases; opting back in returns their mirror base if it's free.
-            if (t.checked) {
+            // Untouched plans follow the clan's opt-out rule: everyone above an opt-out drops one base.
+            // Once targets were changed by hand, opting out only frees the member's bases.
+            const following = sameOwners(owners, dropForOptOuts(war, before)) || sameOwners(owners, baseOwners(war, { strategy: 'mirror', optedOut: before, assignments: {} }));
+            if (following) {
+                owners = dropForOptOuts(war, draft.optedOut);
+                selected.delete(tag);
+                const n = draft.optedOut.length;
+                commit(`[data-opt="${tag}"]`);
+                setStatus(n ? `${n} opted out: everyone above ${n === 1 ? 'them' : 'an opt-out'} drops one base per opt-out below them. Not saved yet.` : 'Everyone is back on their mirror base. Not saved yet.');
+                return;
+            } else if (t.checked) {
                 for (const [b, a] of owners) if (a === tag) owners.set(b, null);
                 selected.delete(tag);
             } else {
@@ -462,6 +476,10 @@ export function mountPlanCard(root, war) {
             moveDir = card.querySelector('[data-move="dir"]').value === 'down' ? 'down' : 'up';
             bulk(() => moveSelected(war, owners, selected, draft.optedOut, moveDir === 'up' ? by : -by),
                 `Moved ${selected.size} ${selected.size === 1 ? 'member' : 'members'} ${moveDir} ${by}`);
+        } else if (act === 'drop') {
+            owners = dropForOptOuts(war, draft.optedOut);
+            commit('[data-plan-act="drop"]');
+            setStatus(`Targets reset by the opt-out rule (${draft.optedOut.length} out). Not saved yet.`);
         } else if (act === 'mirrorSel') {
             bulk(() => mirrorSelected(war, owners, selected, draft.optedOut), 'Selected members are back on their mirror base');
         } else if (act === 'undo') {

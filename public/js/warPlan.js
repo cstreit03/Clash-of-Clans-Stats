@@ -128,6 +128,28 @@ export function moveSelected(war, owners, selected, optedOut, by) {
     return { owners: next, missed };
 }
 
+/**
+ * The clan's opt-out rule: each member drops one base for every opted-out member below them, so
+ * members below the last opt-out keep their mirror and the top bases are left for second attacks.
+ * (#22 and #23 out of 25: #24 and #25 hit mirrors, #1-#21 drop two, enemy #1 and #2 are free.)
+ */
+export function dropForOptOuts(war, optedOut) {
+    const out = new Set(optedOut);
+    const at = new Map(war.opponent.members.map(e => [e.mapPosition, e.tag]));
+    const outPos = war.clan.members.filter(m => out.has(m.tag)).map(m => m.mapPosition);
+    const owners = new Map(byPos(war.opponent.members).map(e => [e.tag, null]));
+    for (const m of war.clan.members) {
+        if (out.has(m.tag)) continue;
+        const drop = outPos.filter(p => p > m.mapPosition).length;
+        const b = at.get(m.mapPosition + drop);
+        if (b) owners.set(b, m.tag);
+    }
+    return owners;
+}
+
+/** True when two owner maps give every base to the same member. */
+export const sameOwners = (a, b) => a.size === b.size && [...a].every(([k, v]) => (b.get(k) || null) === (v || null));
+
 /** The selected members go back to their mirror base (if nobody else has it). */
 export function mirrorSelected(war, owners, selected, optedOut) {
     const { picked, next } = freeSelected(war, owners, selected, optedOut);
@@ -157,10 +179,11 @@ export function planSummary(war, plan) {
     const plain = mirrorOwners(war, []);
     const moved = [...owners].filter(([b, a]) => a && a !== plain.get(b)).length;
     const none = [...owners.values()].filter(a => !a).length;
-    const parts = [plan.strategy === 'custom' ? 'Custom targets' : 'Mirror',
+    const dropped = plan.optedOut.length > 0 && sameOwners(owners, dropForOptOuts(war, plan.optedOut));
+    const parts = [dropped ? 'Opt-out drop' : plan.strategy === 'custom' ? 'Custom targets' : 'Mirror',
         plan.optedOut.length ? `${plan.optedOut.length} opted out` : 'nobody opted out'];
     if (moved && plan.strategy === 'mirror') parts.push(`${moved} base${moved === 1 ? '' : 's'} reassigned`);
-    if (none) parts.push(`${none} base${none === 1 ? '' : 's'} unassigned`);
+    if (none) parts.push(dropped ? `top ${none} base${none === 1 ? '' : 's'} for second attacks` : `${none} base${none === 1 ? '' : 's'} unassigned`);
     return parts.join(' · ');
 }
 
